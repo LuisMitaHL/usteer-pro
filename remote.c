@@ -181,6 +181,9 @@ interface_add_station(struct usteer_remote_node *node, struct blob_attr *data)
 		return;
 
 	connect_change = si->connected != msg.connected;
+	if (connect_change && si->connected == STA_CONNECTED &&
+	    !msg.connected && node->node.role == AP_CLASS_LAST_RESORT)
+		si->last_resort_left = current_time;
 	si->connected = msg.connected;
 	si->signal = usteer_signal_valid(msg.signal) ? msg.signal : NO_SIGNAL;
 	si->seen = current_time - msg.seen;

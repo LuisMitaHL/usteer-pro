@@ -352,6 +352,10 @@ struct sta_info {
 		int signal_threshold;
 	} band_steering;
 
+	/* Timestamp when the station left a last-resort radio; blocks
+	 * re-entering that radio until config.last_resort_release elapses. */
+	uint64_t last_resort_left;
+
 	/* Pull-back from an over-capacity node: active means the station
 	 * was seen on an overloaded node during the previous sweep; next is
 	 * the earliest time it may be steered (overload must persist). */

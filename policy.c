@@ -148,10 +148,24 @@ last_resort_eligible(struct sta_info *si)
 }
 
 static bool
+last_resort_release_active(struct sta_info *si)
+{
+	if (!config.last_resort_release || !si->last_resort_left)
+		return false;
+
+	return current_time >= si->last_resort_left &&
+	       current_time - si->last_resort_left < config.last_resort_release;
+}
+
+static bool
 class_candidate_ok(struct sta_info *si, struct usteer_node *node)
 {
 	if (!config.ap_class_weighting)
 		return true;
+
+	if (node->role == AP_CLASS_LAST_RESORT &&
+	    last_resort_release_active(si))
+		return false;
 
 	/* Last-resort radios are only entered when nothing else works */
 	if (si->node->role == AP_CLASS_LAST_RESORT &&
@@ -169,6 +183,16 @@ static int
 capacity_penalty(struct usteer_node *node)
 {
 	return (int) node->use_pct * (int) config.ap_class_weighting / 100;
+}
+
+static int
+class_signal_offset(struct usteer_node *node)
+{
+	if (node->role != AP_CLASS_DIRECTIONAL &&
+	    node->role != AP_CLASS_EDGE)
+		return 0;
+
+	return config.edge_signal_offset;
 }
 
 /*
@@ -305,7 +329,8 @@ candidate_rank(struct sta_info *si, uint32_t reasons)
 	if (!weight)
 		return si->signal;
 
-	return si->signal + si->node->antenna_gain - capacity_penalty(si->node);
+	return si->signal + si->node->antenna_gain +
+	       class_signal_offset(si->node) - capacity_penalty(si->node);
 }
 
 static struct sta_info *

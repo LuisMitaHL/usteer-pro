@@ -205,15 +205,15 @@ config usteer
 	# pulled back; 0 disables the floor.
 	#option coverage_floor 0
 	#
-	# Signal bonus (dB) applied to directional radios when scoring.
+	# Signal bonus (dB) applied to directional and edge radios when
+	# ranking candidates.
 	#option edge_signal_offset 0
 	#
 	# Extra signal advantage a 'last_resort' AP must show.
 	#option last_resort_signal_diff 0
 	#
-	# Reserved: time (ms) a last_resort AP would stay excluded after a
-	# client roams off it. Parsed and exported, but no timer is armed yet,
-	# so it has no effect today. Leave it unset.
+	# Time (ms) a last_resort AP stays excluded after a client roams off
+	# it. 0 disables the release hold.
 	#option last_resort_release 0
 	#
 	# How long (ms) a radio must stay over its capacity target before a

@@ -522,6 +522,9 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		if (si->connected != STA_DISCONNECTED)
 			continue;
 
+		if (node->role == AP_CLASS_LAST_RESORT)
+			si->last_resort_left = current_time;
+
 		usteer_sta_disconnected(si);
 		MSG(VERBOSE, "station "MAC_ADDR_FMT" disconnected from node %s\n",
 			MAC_ADDR_DATA(si->sta->addr), usteer_node_name(node));
