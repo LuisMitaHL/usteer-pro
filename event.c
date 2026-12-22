@@ -147,7 +147,7 @@ usteer_event_log(struct uevent *ev)
 	blob_buf_init(&b, 0);
 	cur = str = blobmsg_alloc_string_buffer(&b, NULL, UEV_LOG_MAXLEN);
 	end = str + UEV_LOG_MAXLEN;
-	cur += snprintf(cur, end - cur, "usteer event=%s", uev_name[ev->type]);
+	cur += snprintf(cur, end - cur, "usteer-pro event=%s", uev_name[ev->type]);
 	if (ev->node_local)
 		cur += snprintf(cur, end - cur, " node=%s", usteer_node_name(ev->node_local));
 	if (ev->sta)
@@ -212,72 +212,54 @@ void usteer_event(struct uevent *ev)
 	usteer_event_log(ev);
 }
 
-void config_set_event_log_types(struct blob_attr *attr)
+bool usteer_event_log_name_valid(const char *name)
 {
-	struct blob_attr *cur;
-	int i, rem;
+	int i;
+
+	if (!name)
+		return false;
+	for (i = 0; i < (int)ARRAY_SIZE(uev_name); i++)
+		if (uev_name[i] && !strcmp(uev_name[i], name))
+			return true;
+	return false;
+}
+
+void usteer_event_log_rebuild(void)
+{
+	static const uint32_t default_log[] = {
+		[MSG_INFO] =
+			(1 << UEV_LOAD_KICK_CLIENT) |
+			(1 << UEV_SIGNAL_KICK) |
+			(1 << UEV_AUTH_REQ_DENY) |
+			(1 << UEV_ASSOC_REQ_DENY),
+		[MSG_VERBOSE] =
+			(1 << UEV_PROBE_REQ_DENY),
+		[MSG_DEBUG] =
+			(1 << UEV_AUTH_REQ_ACCEPT) |
+			(1 << UEV_ASSOC_REQ_ACCEPT) |
+			(1 << UEV_LOAD_KICK_TRIGGER) |
+			(1 << UEV_LOAD_KICK_RESET) |
+			(1 << UEV_LOAD_KICK_MIN_CLIENTS) |
+			(1 << UEV_LOAD_KICK_NO_CLIENT),
+	};
+	int i, j;
 
 	config.event_log_mask = 0;
-	if (!attr) {
-		static const uint32_t default_log[] = {
-			[MSG_INFO] =
-				(1 << UEV_LOAD_KICK_CLIENT) |
-				(1 << UEV_SIGNAL_KICK) |
-				(1 << UEV_AUTH_REQ_DENY) |
-				(1 << UEV_ASSOC_REQ_DENY),
-			[MSG_VERBOSE] =
-				(1 << UEV_PROBE_REQ_DENY),
-			[MSG_DEBUG] =
-				(1 << UEV_AUTH_REQ_ACCEPT) |
-				(1 << UEV_ASSOC_REQ_ACCEPT) |
-				(1 << UEV_LOAD_KICK_TRIGGER) |
-				(1 << UEV_LOAD_KICK_RESET) |
-				(1 << UEV_LOAD_KICK_MIN_CLIENTS) |
-				(1 << UEV_LOAD_KICK_NO_CLIENT),
-		};
-
+	if (config.n_event_log_types == 0) {
 		if (config.debug_level >= MSG_DEBUG_ALL) {
 			config.event_log_mask = ~0;
 			return;
 		}
-
-		for (i = 0; i < ARRAY_SIZE(default_log) && i <= config.debug_level; i++)
+		for (i = 1; i < (int)ARRAY_SIZE(default_log) && i <= (int)config.debug_level; i++)
 			config.event_log_mask |= default_log[i];
-
 		return;
 	}
-
-	if (blobmsg_check_array(attr, BLOBMSG_TYPE_STRING) < 0)
-		return;
-
-	blobmsg_for_each_attr(cur, attr, rem) {
-		const char *name = blobmsg_get_string(cur);
-
-		for (i = 0; i < ARRAY_SIZE(uev_name); i++) {
-			if (!uev_name[i] || strcmp(uev_name[i], name) != 0)
+	for (j = 0; j < config.n_event_log_types; j++) {
+		for (i = 0; i < (int)ARRAY_SIZE(uev_name); i++) {
+			if (!uev_name[i] || strcmp(uev_name[i], config.event_log_types[j]))
 				continue;
-
-			config.event_log_mask |= (1 << i);
+			config.event_log_mask |= (1U << i);
 			break;
 		}
 	}
-}
-
-void config_get_event_log_types(struct blob_buf *buf)
-{
-	uint32_t mask = config.event_log_mask;
-	void *c;
-	int i;
-
-	c = blobmsg_open_array(buf, "event_log_types");
-	for (i = 0; mask && i < ARRAY_SIZE(uev_name); i++) {
-		bool cur = mask & 1;
-
-		mask >>= 1;
-		if (!cur)
-			continue;
-
-		blobmsg_add_string(buf, NULL, uev_name[i]);
-	}
-	blobmsg_close_array(buf, c);
 }

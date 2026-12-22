@@ -28,9 +28,9 @@
 #include "node.h"
 
 struct ubus_context *ubus_ctx;
-struct usteer_config config = {};
 struct blob_attr *host_info_blob;
 uint64_t current_time;
+uint64_t usteer_start_time;
 static int dump_time;
 
 LIST_HEAD(node_handlers);
@@ -53,7 +53,7 @@ void debug_msg(int level, const char *func, int line, const char *format, ...)
 {
 	va_list ap;
 
-	if (config.debug_level < level)
+	if (level < 0 || config.debug_level < (uint32_t)level)
 		return;
 
 	if (!config.syslog)
@@ -72,7 +72,7 @@ void debug_msg_cont(int level, const char *format, ...)
 {
 	va_list ap;
 
-	if (config.debug_level < level)
+	if (level < 0 || config.debug_level < (uint32_t)level)
 		return;
 
 	va_start(ap, format);
@@ -104,72 +104,9 @@ void debug_hexdump(const char *prefix, const void *data, int len)
 	}
 }
 
-void usteer_init_defaults(void)
+static void usteer_init_defaults(void)
 {
-	memset(&config, 0, sizeof(config));
-
-	config.syslog = true;
-	config.debug_level = MSG_FATAL;
-	
-	config.ipv6 = false;
-	config.local_mode = 0;
-
-	config.sta_block_timeout = 30 * 1000;
-	config.local_sta_timeout = 120 * 1000;
-	config.measurement_report_timeout = 120 * 1000;
-	config.local_sta_update = 1 * 1000;
-	config.max_retry_band = 5;
-	config.max_neighbor_reports = 8;
-	config.seen_policy_timeout = 30 * 1000;
-	config.signal_diff_threshold = 8;
-	config.band_steering_threshold = 5;
-	config.load_balancing_threshold = 0;
-	config.local_mode = 0;
-	config.remote_update_interval = 1000;
-	config.initial_connect_delay = 0;
-	config.remote_node_timeout = 10;
-	config.aggressiveness = 3;
-	config.reassociation_delay = 30;
-
-	config.steer_reject_timeout = 60 * 1000;
-
-	config.band_steering_interval = 30 * 1000;
-	config.band_steering_min_snr = -60;
-	config.band_steering_signal_threshold = 5;
-
-	config.link_measurement_interval = 30 * 1000;
-
-	/* AP class (heterogeneous venue) defaults: all neutral, i.e. the
-	 * upstream policy applies until a class is configured */
-	config.ap_class_weighting = 0;
-	config.ap_class_band_gating = false;
-	config.capacity_hysteresis = 15;
-	config.capacity_max_signal_loss = 0;
-	config.coverage_floor = 0;
-	config.edge_signal_offset = 0;
-	config.last_resort_signal_diff = 0;
-	config.last_resort_release = 0;
-	config.pull_back_interval = 30000;
-
-	config.probe_steering = 0;
-
-	config.roam_kick_delay = 10 * 1000;
-	config.roam_process_timeout = 5 * 1000;
-	config.roam_scan_tries = 3;
-	config.roam_scan_timeout = 0;
-	config.roam_scan_interval = 20 * 1000;
-	config.roam_beacon_req_interval  = 2000;
-	config.roam_scan_snr = -65;
-	config.roam_trigger_interval = 30 * 1000;
-	config.roam_trigger_snr = 0;
-
-	config.min_snr_kick_delay = 5 * 1000;
-
-	config.load_kick_enabled = false;
-	config.load_kick_threshold = 75;
-	config.load_kick_delay = 10 * 1000;
-	config.load_kick_min_clients = 10;
-	config.load_kick_reason_code = 5; /* WLAN_REASON_DISASSOC_AP_BUSY */
+	usteer_config_defaults(&config);
 }
 
 void usteer_update_time(void)
@@ -201,6 +138,7 @@ static int usage(const char *prog)
 static void
 usteer_dump_timeout(struct uloop_timeout *t)
 {
+	(void)t;
 	struct usteer_remote_host *host;
 	struct usteer_remote_node *rn;
 	struct blob_buf b = {};
@@ -244,7 +182,12 @@ int main(int argc, char **argv)
 			config.syslog = true;
 			break;
 		case 'i':
-			usteer_interface_add(optarg);
+			if (config.n_interfaces < USTEER_MAX_STR_LIST &&
+			    strlen(optarg) <= USTEER_MAX_IFNAME_LEN) {
+				snprintf(config.interfaces[config.n_interfaces],
+					 sizeof(config.interfaces[0]), "%s", optarg);
+				config.n_interfaces++;
+			}
 			break;
 		case 'D':
 			dump_time = atoi(optarg);
@@ -254,11 +197,12 @@ int main(int argc, char **argv)
 		}
 	}
 
-	openlog("usteer", 0, LOG_USER);
+	openlog("usteer-pro", 0, LOG_USER);
 
-	config_set_event_log_types(NULL);
 	usteer_update_time();
+	usteer_start_time = current_time;
 	uloop_init();
+	usteer_config_apply_side_effects();
 
 	ubus_ctx = ubus_connect(NULL);
 	if (!ubus_ctx) {

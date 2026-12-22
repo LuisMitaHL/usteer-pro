@@ -1,0 +1,275 @@
+# usteer-pro configuration
+#
+# Canonical configuration for the usteer-pro client steering daemon.
+# Every option below is a schema option (see `ubus call usteer-pro get_schema`).
+# Profiles can be applied by writing the documented options explicitly, e.g.
+# `ubus call usteer-pro get_schema` lists balanced/temporary/high_density/legacy_iot/monitor_only.
+
+config settings 'main'
+	# Init-script only options:
+	option 'enabled' '1'
+	# Logical network used to derive peer interfaces (init-script only; override with list interfaces).
+	option 'network' 'lan'
+
+	# Log daemon events to syslog.
+	option 'syslog' '1'
+
+	# Debug verbosity (0 fatal .. 5 debug).
+	# unit=level, min=0, max=5
+	option 'debug_level' '0'
+
+	# Enable IPv6 for local/remote node communication.
+	option 'ipv6' '0'
+
+	# Disable remote-node coordination and operate as a standalone AP.
+	option 'local_mode' '0'
+
+	# Host name advertised to remote usteer-pro peers.
+	option 'hostname' ''
+
+	# Monitor only: never steer, disassociate, kick or ask clients to scan.
+	option 'monitor_only' '0'
+
+	# Network interfaces used for remote peer multicast.
+	# List option 'interfaces' has default [] (empty). Add one 'list interfaces ...' line per entry.
+	#list interfaces ''
+
+	# SSIDs handled by this instance; empty handles every SSID.
+	# List option 'ssid_list' has default [] (empty). Add one 'list ssid_list ...' line per entry.
+	#list ssid_list ''
+
+	# Event types logged/notified; empty derives defaults from debug_level.
+	# List option 'event_log_types' has default [] (empty). Add one 'list event_log_types ...' line per entry.
+	#list event_log_types ''
+
+	# Optional executable run when a local node becomes ready.
+	option 'node_up_script' ''
+
+	# Legacy per-MAC aggressiveness entries formatted mac,level.
+	# List option 'aggressiveness_mac_list' has default [] (empty). Add one 'list aggressiveness_mac_list ...' line per entry.
+	#list aggressiveness_mac_list ''
+
+	# Named AP classes: {name,tier,capacity_weight,role,signal_offset}.
+	# Canonical object-array option; configure as `config ap_classes '<name>'`
+	# sections shown at the end of this file (schema default []).
+	# Explicit radio-to-class assignments: {radio,ap_class}; configure as
+	# `config ap_class_radios` sections shown at the end of this file.
+	# Per-MAC steering overrides:
+	# {mac,mode,preferred_method,forbidden_method,aggressiveness}; configure as
+	# `config mac_overrides '<name>'` sections shown at the end of this file.
+
+	# Deny probe requests from clients when a clearly better candidate exists.
+	option 'probe_steering' '0'
+
+	# Deny association requests from clients when a clearly better candidate exists.
+	option 'assoc_steering' '0'
+
+	# Duration for which a rejected probe/auth/association attempt is remembered.
+	# unit=ms, min=0, max=3600000
+	option 'sta_block_timeout' '30000'
+
+	# Drop local station state after this inactivity period.
+	# unit=ms, min=0, max=86400000
+	option 'local_sta_timeout' '120000'
+
+	# Hostapd station polling interval.
+	# unit=ms, min=100, max=3600000
+	option 'local_sta_update' '1000'
+
+	# Maximum band-steering retries before a client is considered to ignore band preference.
+	# unit=tries, min=0, max=100
+	option 'max_retry_band' '5'
+
+	# Maximum age of station measurements used for steering decisions.
+	# unit=ms, min=0, max=86400000
+	option 'seen_policy_timeout' '30000'
+
+	# Maximum age of measurement reports.
+	# unit=ms, min=1000, max=86400000
+	option 'measurement_report_timeout' '120000'
+
+	# Maximum number of neighbor reports sent in one BSS-TM request.
+	# unit=entries, min=0, max=64
+	option 'max_neighbor_reports' '8'
+
+	# Minimum local client count before band steering prefers a higher band.
+	# unit=clients, min=0, max=100
+	option 'band_steering_threshold' '5'
+
+	# Minimum client-count difference for load-aware candidate selection (0 disables).
+	# unit=clients, min=0, max=100
+	option 'load_balancing_threshold' '0'
+
+	# Interval for advertising local node state to peers.
+	# unit=ms, min=100, max=3600000
+	option 'remote_update_interval' '1000'
+
+	# Expire remote node state after this period without updates.
+	# unit=s, min=1, max=3600
+	option 'remote_node_timeout' '10'
+
+	# Default steering aggressiveness: 0 off, 1 passive, 2 BSS-TM imminent, 3 +timer, 4 forced-disconnect allowed only by policy guards.
+	# unit=level, min=0, max=4
+	option 'aggressiveness' '3'
+
+	# Recommended reassociation delay advertised in BSS-TM requests.
+	# unit=s, min=0, max=3600
+	option 'reassociation_delay' '30'
+
+	# How long a client must remain below min_snr before signal steering acts.
+	# unit=ms, min=0, max=3600000
+	option 'min_snr_kick_delay' '5000'
+
+	# Minimum acceptable signal/SNR for connected clients (0 disables).
+	# unit=dB, min=-120, max=60
+	option 'min_snr' '0'
+
+	# Minimum SNR required for admission steering (0 disables).
+	# unit=dB, min=0, max=120
+	option 'min_connect_snr' '0'
+
+	# Signal advantage a candidate must provide before steering.
+	# unit=dB, min=0, max=60
+	option 'signal_diff_threshold' '8'
+
+	# Cooldown after a rejected or ignored steering request.
+	# unit=ms, min=0, max=3600000
+	option 'steer_reject_timeout' '60000'
+
+	# Trigger client scanning/roaming below this signal (0 disables).
+	# unit=dB, min=-120, max=0
+	option 'roam_scan_snr' '-65'
+
+	# Time allowed for a client to respond to a BSS-TM request.
+	# unit=ms, min=100, max=600000
+	option 'roam_process_timeout' '5000'
+
+	# Maximum scan/roam retry attempts.
+	# unit=tries, min=0, max=100
+	option 'roam_scan_tries' '3'
+
+	# Optional scan duration override.
+	# unit=ms, min=0, max=600000
+	option 'roam_scan_timeout' '0'
+
+	# Minimum interval between client scan requests.
+	# unit=ms, min=0, max=3600000
+	option 'roam_scan_interval' '20000'
+
+	# Trigger roaming below this signal (0 disables).
+	# unit=dB, min=-120, max=60
+	option 'roam_trigger_snr' '0'
+
+	# Minimum interval between roam trigger attempts.
+	# unit=ms, min=0, max=3600000
+	option 'roam_trigger_interval' '30000'
+
+	# Delay before a disconnected client is eligible for association steering again.
+	# unit=ms, min=0, max=3600000
+	option 'roam_kick_delay' '10000'
+
+	# Band-steering evaluation interval (0 disables).
+	# unit=ms, min=0, max=3600000
+	option 'band_steering_interval' '30000'
+
+	# Minimum 5 GHz signal for band steering consideration.
+	# unit=dB, min=-120, max=60
+	option 'band_steering_min_snr' '-60'
+
+	# Required signal difference for band-steering decisions.
+	# unit=dB, min=0, max=60
+	option 'band_steering_signal_threshold' '5'
+
+	# Interval for 802.11k link measurement requests (0 disables).
+	# unit=ms, min=0, max=3600000
+	option 'link_measurement_interval' '30000'
+
+	# Minimum interval between 802.11k beacon requests.
+	# unit=ms, min=0, max=3600000
+	option 'roam_beacon_req_interval' '2000'
+
+	# Delay before steering newly connected clients.
+	# unit=ms, min=0, max=3600000
+	option 'initial_connect_delay' '0'
+
+	# Enable load/capacity steering attempts (never forced-disconnects for load alone).
+	option 'load_kick_enabled' '0'
+
+	# Channel/radio load percentage that triggers load steering.
+	# unit=%, min=0, max=100
+	option 'load_kick_threshold' '75'
+
+	# How long load must remain above threshold before load steering acts.
+	# unit=ms, min=0, max=3600000
+	option 'load_kick_delay' '10000'
+
+	# Minimum clients on a radio before load steering acts.
+	# unit=clients, min=0, max=1000
+	option 'load_kick_min_clients' '10'
+
+	# BSS-TM/steering reason code used for load-triggered requests.
+	# unit=code, min=0, max=65535
+	option 'load_kick_reason_code' '5'
+
+	# Weight of class capacity in candidate ranking (0 disables class weighting).
+	# unit=%, min=0, max=100
+	option 'ap_class_weighting' '0'
+
+	# Prefer same-band candidates unless the cross-band candidate is clearly better.
+	option 'ap_class_band_gating' '0'
+
+	# Required normalized load difference before capacity pull-back or load candidate preference.
+	# unit=%, min=0, max=1000
+	option 'capacity_hysteresis' '15'
+
+	# Maximum allowed signal loss for capacity pull-back (0 disables the cap).
+	# unit=dB, min=0, max=60
+	option 'capacity_max_signal_loss' '0'
+
+	# Absolute signal floor for destination candidates (0 disables).
+	# unit=dB, min=-120, max=0
+	option 'coverage_floor' '0'
+
+	# Optional signal offset added for edge-class destinations.
+	# unit=dB, min=-30, max=30
+	option 'edge_signal_offset' '0'
+
+	# Signal margin required to enter a last_resort radio (0 uses signal_diff_threshold).
+	# unit=dB, min=0, max=60
+	option 'last_resort_signal_diff' '0'
+
+	# Hold time after leaving a last_resort radio before re-entry.
+	# unit=s, min=0, max=86400
+	option 'last_resort_release' '0'
+
+	# How long normalized overload must persist before capacity pull-back.
+	# unit=ms, min=0, max=3600000
+	option 'pull_back_interval' '30000'
+
+# --- AP classes (named, explicitly assigned to radios) ---
+#; config ap_classes 'wifi6-omni'
+#; 	option name 'wifi6-omni'
+#; 	option role 'normal'       # normal|directional|edge|last_resort|auto
+#; 	option tier 'auto'         # 0 = no guard, 1..10 higher preferred, or auto
+#; 	option capacity_weight 'auto' # relative radio capacity share, or 1..10000
+#; 	option signal_offset '0'   # -30..30 dB class signal bias
+#;
+#; config ap_classes 'wifi4-dir24-last'
+#; 	option name 'wifi4-dir24-last'
+#; 	option role 'last_resort'
+#; 	option tier '0'
+#; 	option capacity_weight '4'
+#; 	option signal_offset '8'
+#
+# Assign a named class to a whole radio (radio name comes from local_info, e.g. phy0).
+#; config ap_class_radios 'radio0'
+#; 	option radio 'phy0'
+#; 	option ap_class 'wifi6-omni'
+#
+# Per-MAC overrides.
+#; config mac_overrides 'printer'
+#; 	option mac 'aa:bb:cc:dd:ee:ff'
+#; 	option mode 'sticky'                  # auto|never|sticky
+#; 	option preferred_method 'any'         # any|bss_tm|probe_auth_assoc
+#; 	option forbidden_method 'none'        # none|bss_tm|probe_auth_assoc|kick
+#; 	option aggressiveness '2'             # 0..4

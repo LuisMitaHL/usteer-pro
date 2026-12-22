@@ -56,7 +56,5 @@ struct uevent {
 };
 
 void usteer_event(struct uevent *ev);
-void config_set_event_log_types(struct blob_attr *attr);
-void config_get_event_log_types(struct blob_buf *buf);
 
 #endif

@@ -29,6 +29,8 @@
 #include "utils.h"
 #include "timeout.h"
 #include "event.h"
+#include "config_core.h"
+#include "policy_core.h"
 
 #define NO_SIGNAL 0xff
 
@@ -44,6 +46,12 @@ static inline bool usteer_noise_valid(int noise)
 
 #define __STR(x)		#x
 #define _STR(x)			__STR(x)
+
+#define USTEER_PRO_VERSION "1.0.0"
+#define AP_CLASS_DEFAULT USTEER_CLASS_DEFAULT
+#define AP_CLASS_DIRECTIONAL USTEER_CLASS_DIRECTIONAL
+#define AP_CLASS_EDGE USTEER_CLASS_EDGE
+#define AP_CLASS_LAST_RESORT USTEER_CLASS_LAST_RESORT
 
 #define APMGR_V6_MCAST_GROUP	"ff02::4150"
 
@@ -82,20 +90,6 @@ enum usteer_kick_reason_code
 	KICK_REASON_UNSPECIFIED = 1,
 	KICK_REASON_LOAD = 5,
 	KICK_REASON_BSS_TRANSITION = 12,
-};
-
-enum usteer_ap_class {
-	AP_CLASS_DEFAULT = 0,
-	AP_CLASS_DIRECTIONAL,
-	AP_CLASS_EDGE,
-	AP_CLASS_LAST_RESORT,
-	__AP_CLASS_MAX,
-};
-
-struct usteer_ap_class_cfg {
-	int tier;
-	int capacity_weight;
-	enum usteer_ap_class role;
 };
 
 struct sta_info;
@@ -138,12 +132,17 @@ struct usteer_node {
 	int radio_streams;
 	bool radio_caps_valid;
 
-	/* configured AP class (capacity tier / role), see uci "ap_class" */
+	/* configured AP class (capacity tier / role), see ap_class_radios */
 	char ap_class[64];
 	int ap_tier;
 	int capacity_weight;
-	int antenna_gain;
+	int signal_offset;
+	bool signal_offset_configured;
 	enum usteer_ap_class role;
+	bool protected_role;
+	bool fallback_only;
+	char role_hint[32];
+	char role_hint_reason[128];
 	bool ap_tier_auto, ap_tier_configured;
 	bool capacity_weight_auto, capacity_weight_configured;
 	bool role_auto, role_configured;
@@ -202,92 +201,6 @@ struct usteer_node_handler {
 			     void (*cb)(void *priv, struct usteer_freq_data *f));
 	int (*scan)(struct usteer_node *, struct usteer_scan_request *,
 		    void *, void (*cb)(void *priv, struct usteer_scan_result *r));
-};
-
-struct usteer_config {
-	bool syslog;
-	uint32_t debug_level;
-
-	bool ipv6;
-	bool local_mode;
-
-	uint32_t sta_block_timeout;
-	uint32_t local_sta_timeout;
-	uint32_t local_sta_update;
-
-	uint32_t max_retry_band;
-	uint32_t seen_policy_timeout;
-	uint32_t measurement_report_timeout;
-
-	bool assoc_steering;
-	bool probe_steering;
-
-	uint32_t max_neighbor_reports;
-
-	uint32_t band_steering_threshold;
-	uint32_t load_balancing_threshold;
-
-	uint32_t remote_update_interval;
-	uint32_t remote_node_timeout;
-
-	uint32_t aggressiveness;
-	struct blob_attr *aggressiveness_mac_list;
-	uint32_t aggressive_disassoc_timer;
-	uint32_t reassociation_delay;
-
-	int32_t min_snr;
-	uint32_t min_snr_kick_delay;
-	int32_t min_connect_snr;
-	uint32_t signal_diff_threshold;
-
-	uint32_t steer_reject_timeout;
-
-	int32_t roam_scan_snr;
-	uint32_t roam_process_timeout;
-
-	uint32_t roam_scan_tries;
-	uint32_t roam_scan_timeout;
-	uint32_t roam_scan_interval;
-
-	int32_t roam_trigger_snr;
-	uint32_t roam_trigger_interval;
-
-	uint32_t roam_kick_delay;
-
-	uint32_t band_steering_interval;
-	int32_t band_steering_min_snr;
-	uint32_t band_steering_signal_threshold;
-
-	uint32_t link_measurement_interval;
-	uint32_t roam_beacon_req_interval ;
-
-	uint32_t initial_connect_delay;
-
-	bool load_kick_enabled;
-	uint32_t load_kick_threshold;
-	uint32_t load_kick_delay;
-	uint32_t load_kick_min_clients;
-	uint32_t load_kick_reason_code;
-
-	uint32_t ap_class_weighting;
-	bool ap_class_band_gating;
-	uint32_t capacity_hysteresis;
-	uint32_t capacity_max_signal_loss;
-	int32_t coverage_floor;
-	int32_t edge_signal_offset;
-	int32_t last_resort_signal_diff;
-	uint32_t last_resort_release;
-
-	/* Node use ratio refreshes every interval, so a once-per-interval
-	 * policy sweep is enough to see sustained overload; 0 disables it. */
-	uint32_t pull_back_interval;
-
-	const char *node_up_script;
-	uint32_t event_log_mask;
-
-	struct blob_attr *ssid_list;
-	struct blob_attr *ap_classes;
-	struct blob_attr *ap_class_radios;
 };
 
 struct usteer_bss_tm_query {
@@ -369,6 +282,17 @@ struct sta_info {
 
 	int kick_count;
 
+	/* capability-aware steering observability/backoff */
+	uint64_t last_steer_attempt;
+	uint64_t last_steer_outcome;
+	uint64_t steer_cooldown_until;
+	uint32_t steer_attempts;
+	uint32_t steer_failures;
+	uint32_t steer_ignored;
+	enum policy_action last_action;
+	char last_steer_reason[64];
+	char last_steer_outcome_str[32];
+
 	uint32_t below_min_snr;
 
 	uint8_t scan_band : 1;
@@ -425,11 +349,11 @@ extern struct list_head node_handlers;
 extern struct avl_tree stations;
 extern struct ubus_object usteer_obj;
 extern uint64_t current_time;
+extern uint64_t usteer_start_time;
 extern const char * const event_types[__EVENT_TYPE_MAX];
 extern struct blob_attr *host_info_blob;
 
 void usteer_update_time(void);
-void usteer_init_defaults(void);
 bool usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 			    enum usteer_event_type type, int freq, int signal);
 
@@ -441,25 +365,20 @@ void usteer_local_node_kick(struct usteer_local_node *ln);
 int usteer_local_node_get_beacon_interval(struct usteer_local_node *ln);
 
 bool usteer_policy_last_resort(struct usteer_node *node);
+int usteer_auto_capacity_weight(bool caps_valid, int generation, int width,
+				int streams, int freq);
 bool usteer_policy_class_gated(struct sta_info *si);
 
 static inline bool
 usteer_node_over_capacity(struct usteer_node *node)
 {
-	int target;
-
-	if (!config.ap_class_weighting || !node->capacity_weight)
+	if (!node || !config.ap_class_weighting || !node->capacity_weight)
 		return false;
 
-	/* Target for this radio: it should not hold more than its fair share
-	 * of clients, with hysteresis. With an extra 5-client acceptance
-	 * window so a small venue does not thrash on every assoc. */
-	target = node->capacity_weight;
-	if (target < 1)
-		target = 1;
-
-	return node->n_assoc * 100 >
-	       target * (100 + (int) config.capacity_hysteresis * 2) + 400;
+	/* use_pct is the ratio of associated clients to this radio's
+	 * capacity_weight (or max_assoc fallback), already aggregated over
+	 * all BSS on the radio and combined with radio load. */
+	return node->use_pct >= 100 + (int)config.capacity_hysteresis;
 }
 
 bool usteer_policy_node_below_max_assoc(struct usteer_node *node);
@@ -468,7 +387,13 @@ bool usteer_policy_can_kick(struct sta_info *si);
 void usteer_policy_trigger_client_scan(struct sta_info *si);
 void usteer_policy_sta_cleanup(struct sta *sta);
 void usteer_policy_node_class_update(struct usteer_node *node);
-
+void usteer_policy_record_outcome(struct sta_info *si, enum policy_action action,
+				  const char *outcome, bool success);
+bool usteer_policy_try_steer(struct sta_info *si, struct usteer_node *target,
+			     enum policy_steer_reason reason, bool severe,
+			     bool gentler_exhausted, bool allow_imminent);
+void usteer_policy_reset_outcomes(struct sta_info *si);
+bool usteer_policy_client_cooldown_active(struct sta_info *si);
 
 void usteer_band_steering_perform_steer(struct usteer_local_node *ln);
 void usteer_band_steering_sta_update(struct sta_info *si);
@@ -521,25 +446,23 @@ struct sta_info *usteer_policy_find_better_candidate(struct sta_info *si,
 						     struct uevent *ev,
 						     uint32_t criteria);
 
-const char *usteer_ap_class_role_name(enum usteer_ap_class role);
-void usteer_policy_node_class_update(struct usteer_node *node);
 
-void config_set_interfaces(struct blob_attr *data);
-void config_get_interfaces(struct blob_buf *buf);
-
-void config_set_node_up_script(struct blob_attr *data);
-void config_get_node_up_script(struct blob_buf *buf);
-
-void config_set_ssid_list(struct blob_attr *data);
-void config_get_ssid_list(struct blob_buf *buf);
-
-void config_set_ap_classes(struct blob_attr *data);
-void config_get_ap_classes(struct blob_buf *buf);
-void config_set_ap_class_radios(struct blob_attr *data);
-void config_get_ap_class_radios(struct blob_buf *buf);
-
-void config_set_aggressiveness_mac_list(struct blob_attr *data);
-void config_get_aggressiveness_mac_list(struct blob_buf *buf);
+const struct usteer_mac_override *usteer_override_for_mac(const uint8_t mac[6]);
+uint32_t usteer_effective_aggressiveness(const uint8_t mac[6]);
+bool usteer_steering_allowed_for_mac(const uint8_t mac[6], const char **reason);
+bool usteer_steering_allowed_for_sta(struct sta_info *si, const char **reason);
+bool usteer_event_log_name_valid(const char *name);
+void usteer_event_log_rebuild(void);
+void usteer_interface_apply_config(void);
+void usteer_local_node_config_update(void);
+void usteer_config_build_host_info(void);
+void usteer_config_apply_side_effects(void);
+void usteer_config_get_schema(struct blob_buf *buf);
+void usteer_config_get_canonical(struct blob_buf *buf);
+int usteer_config_apply(struct blob_attr *msg);
+const char *usteer_config_last_error(void);
+bool usteer_config_last_schema_mismatch(void);
+void usteer_config_init_runtime(void);
 
 int usteer_interface_init(void);
 void usteer_interface_add(const char *name);

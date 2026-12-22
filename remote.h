@@ -54,12 +54,17 @@ enum {
 	APMSG_NODE_AP_CLASS,
 	APMSG_NODE_AP_TIER,
 	APMSG_NODE_CAPACITY_WEIGHT,
-	APMSG_NODE_ANTENNA_GAIN,
+	APMSG_NODE_SIGNAL_OFFSET,
 	APMSG_NODE_ROLE,
 	APMSG_NODE_USE_PCT,
 	APMSG_NODE_RADIO,
 	APMSG_NODE_RADIO_N_ASSOC,
 	APMSG_NODE_RADIO_LOAD,
+	APMSG_NODE_RADIO_HWMODE,
+	APMSG_NODE_RADIO_HTMODE,
+	APMSG_NODE_RADIO_GENERATION,
+	APMSG_NODE_RADIO_WIDTH,
+	APMSG_NODE_RADIO_STREAMS,
 	__APMSG_NODE_MAX
 };
 
@@ -80,13 +85,20 @@ struct apmsg_node {
 	const char *ap_class;
 	int ap_tier;
 	int capacity_weight;
-	int antenna_gain;
+	int signal_offset;
 	const char *role;
 	int use_pct;
 	const char *radio;
 	int radio_n_assoc;
 	int radio_load;
+	const char *radio_hwmode;
+	const char *radio_htmode;
+	int radio_generation;
+	int radio_width;
+	int radio_streams;
+	bool has_radio_caps;
 	bool has_use_pct;
+	bool has_signal_offset;
 	bool has_radio_n_assoc;
 	bool has_radio_load;
 };

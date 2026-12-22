@@ -31,6 +31,7 @@
 #include <libubox/avl-cmp.h>
 #include <libubox/usock.h>
 #include "usteer.h"
+#include "policy_core.h"
 #include "remote.h"
 #include "node.h"
 
@@ -122,34 +123,14 @@ void usteer_interface_add(const char *name)
 	vlist_add(&interfaces, &iface->node, name_buf);
 }
 
-void config_set_interfaces(struct blob_attr *data)
+void usteer_interface_apply_config(void)
 {
-	struct blob_attr *cur;
-	int rem;
-
-	if (!data)
-		return;
-
-	if (!blobmsg_check_attr_list(data, BLOBMSG_TYPE_STRING))
-		return;
+	int i;
 
 	vlist_update(&interfaces);
-	blobmsg_for_each_attr(cur, data, rem) {
-		usteer_interface_add(blobmsg_data(cur));
-	}
+	for (i = 0; i < config.n_interfaces; i++)
+		usteer_interface_add(config.interfaces[i]);
 	vlist_flush(&interfaces);
-}
-
-void config_get_interfaces(struct blob_buf *buf)
-{
-	struct interface *iface;
-	void *c;
-
-	c = blobmsg_open_array(buf, "interfaces");
-	vlist_for_each_element(&interfaces, iface, node) {
-		blobmsg_add_string(buf, NULL, interface_name(iface));
-	}
-	blobmsg_close_array(buf, c);
 }
 
 static void
@@ -222,6 +203,8 @@ remote_node_free(struct usteer_remote_node *node)
 	list_del(&node->host_list);
 	usteer_sta_node_cleanup(&node->node);
 	usteer_measurement_report_node_cleanup(&node->node);
+	free(node->node.node_info);
+	free(node->node.rrm_nr);
 	free(node);
 
 	if (!list_empty(&host->nodes))
@@ -270,6 +253,14 @@ interface_get_node(struct usteer_remote_host *host, const char *name)
 	node = calloc_a(sizeof(*node), &buf, addr_len + 1 + strlen(name) + 1);
 	node->node.type = NODE_TYPE_REMOTE;
 	node->node.created = current_time;
+	node->node.radio_n_assoc = -1;
+	node->node.radio_load = -1;
+	node->node.signal_offset = 0;
+	node->node.signal_offset_configured = false;
+	node->node.role = AP_CLASS_DEFAULT;
+	node->node.role_auto = true;
+	node->node.protected_role = false;
+	node->node.fallback_only = false;
 
 	sprintf(buf, "%s#%s", host->addr, name);
 	node->node.avl.key = buf;
@@ -317,7 +308,8 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 		 msg.ap_class ? msg.ap_class : "");
 	node->node.ap_tier = msg.ap_tier;
 	node->node.capacity_weight = msg.capacity_weight;
-	node->node.antenna_gain = msg.antenna_gain;
+	node->node.signal_offset = msg.signal_offset;
+	node->node.signal_offset_configured = msg.has_signal_offset;
 	node->node.use_pct = msg.has_use_pct ? msg.use_pct : 0;
 	node->node.radio_n_assoc = msg.has_radio_n_assoc ?
 		msg.radio_n_assoc : msg.n_assoc;
@@ -326,22 +318,65 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 	node->node.radio_stats_valid = true;
 	snprintf(node->node.radio, sizeof(node->node.radio), "%s",
 		 msg.radio ? msg.radio : msg.name);
-	node->node.role = AP_CLASS_DEFAULT;
 	if (msg.role) {
-		int i;
-
-		for (i = 0; i < __AP_CLASS_MAX; i++)
-			if (!strcmp(usteer_ap_class_role_name(i), msg.role))
-				node->node.role = i;
+		enum usteer_ap_class parsed = AP_CLASS_DEFAULT;
+		if (usteer_ap_class_role_parse(msg.role, &parsed)) {
+			node->node.role = parsed;
+			node->node.role_auto = false;
+			node->node.role_configured = true;
+		} else {
+			node->node.role = AP_CLASS_DEFAULT;
+			node->node.role_auto = true;
+			node->node.role_configured = false;
+		}
+	} else if (!node->node.role_configured) {
+		node->node.role = AP_CLASS_DEFAULT;
+		node->node.role_auto = true;
+	}
+	node->node.protected_role = (node->node.role == AP_CLASS_EDGE ||
+				     node->node.role == AP_CLASS_LAST_RESORT);
+	node->node.fallback_only = (node->node.role == AP_CLASS_LAST_RESORT);
+	if (msg.has_radio_caps && msg.radio_generation > 0) {
+		snprintf(node->node.radio_hwmode, sizeof(node->node.radio_hwmode), "%s",
+			 msg.radio_hwmode ? msg.radio_hwmode : "");
+		snprintf(node->node.radio_htmode, sizeof(node->node.radio_htmode), "%s",
+			 msg.radio_htmode ? msg.radio_htmode : "");
+		node->node.radio_generation = msg.radio_generation;
+		node->node.radio_width = msg.radio_width;
+		node->node.radio_streams = msg.radio_streams;
+		node->node.radio_caps_valid = true;
+	} else {
+		node->node.radio_caps_valid = false;
 	}
 
+	if (node->node.capacity_weight <= 0) {
+		int auto_tier = node->node.radio_caps_valid ?
+			node->node.radio_generation : 0;
+		if (!node->node.ap_tier)
+			node->node.ap_tier = auto_tier;
+		node->node.capacity_weight = usteer_auto_capacity_weight(
+			node->node.radio_caps_valid, auto_tier,
+			node->node.radio_width, node->node.radio_streams,
+			node->node.freq);
+	}
 	/* Older peers do not send the class fields: derive the load ratio
 	 * from the reported client count so capacity rules keep working */
-	if (!msg.has_use_pct && node->node.capacity_weight > 0) {
-		int use = DIV_ROUND_UP(node->node.n_assoc * 100,
-				       node->node.capacity_weight);
-
-		node->node.use_pct = use > 100 ? 100 : use;
+	if (!msg.has_use_pct) {
+		node->node.use_pct = policy_calc_use_pct(
+			node->node.n_assoc, node->node.capacity_weight,
+			node->node.max_assoc, node->node.load > 0 ? node->node.load : 0);
+	}
+	{
+		int i;
+		bool mapped = false;
+		for (i = 0; i < config.n_ap_class_radios; i++) {
+			if (!strcmp(config.ap_class_radios[i].radio, node->node.radio)) {
+				mapped = true;
+				break;
+			}
+		}
+		if (mapped)
+			usteer_policy_node_class_update(&node->node);
 	}
 
 	blob_for_each_attr(cur, msg.stations, rem)
@@ -651,7 +686,7 @@ static void usteer_send_node(struct usteer_node *node, struct sta_info *sta)
 		blob_put_string(&buf, APMSG_NODE_AP_CLASS, node->ap_class);
 	blob_put_int32(&buf, APMSG_NODE_AP_TIER, node->ap_tier);
 	blob_put_int32(&buf, APMSG_NODE_CAPACITY_WEIGHT, node->capacity_weight);
-	blob_put_int32(&buf, APMSG_NODE_ANTENNA_GAIN, node->antenna_gain);
+	blob_put_int32(&buf, APMSG_NODE_SIGNAL_OFFSET, node->signal_offset);
 	blob_put_string(&buf, APMSG_NODE_ROLE,
 			usteer_ap_class_role_name(node->role));
 	blob_put_int32(&buf, APMSG_NODE_USE_PCT, node->use_pct);
@@ -659,6 +694,15 @@ static void usteer_send_node(struct usteer_node *node, struct sta_info *sta)
 		blob_put_string(&buf, APMSG_NODE_RADIO, node->radio);
 	blob_put_int32(&buf, APMSG_NODE_RADIO_N_ASSOC, node->radio_n_assoc);
 	blob_put_int32(&buf, APMSG_NODE_RADIO_LOAD, node->radio_load);
+	if (node->radio_hwmode[0])
+		blob_put_string(&buf, APMSG_NODE_RADIO_HWMODE, node->radio_hwmode);
+	if (node->radio_htmode[0])
+		blob_put_string(&buf, APMSG_NODE_RADIO_HTMODE, node->radio_htmode);
+	if (node->radio_caps_valid) {
+		blob_put_int32(&buf, APMSG_NODE_RADIO_GENERATION, node->radio_generation);
+		blob_put_int32(&buf, APMSG_NODE_RADIO_WIDTH, node->radio_width);
+		blob_put_int32(&buf, APMSG_NODE_RADIO_STREAMS, node->radio_streams);
+	}
 
 	s = blob_nest_start(&buf, APMSG_NODE_STATIONS);
 

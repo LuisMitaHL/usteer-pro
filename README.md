@@ -1,40 +1,137 @@
-# usteer-ng
+# usteer-pro
 
-usteer-ng is a client steering daemon written for OpenWrt and the a fork of the famous [usteer steering deamon](https://openwrt.org/packages/pkgdata/usteer).
+`usteer-pro` is a client-steering daemon for OpenWrt 25.12+ networks. It
+coordinates probe/association admission steering, band preference, BSS
+Transition Management (802.11v), measurement-assisted signal steering and
+load-aware steering across multiple APs.
 
-Its goal is to optimize roaming/band steering behavior of wireless clients (STAs) in a ESS consisting of multiple BSS / APs.
+The policy model is intentionally safe by default: automation discovers radios,
+capabilities and topology, normal steering is capability-aware and least
+disruptive first, and per-radio/per-client overrides remain explicit. A
+`monitor_only` mode never steers, disassociates, kicks or asks clients to scan.
 
-## Functions
+This project is based on the OpenWrt `usteer` steering daemon by Felix Fietkau
+and contributors, and on the `usteer-ng` fork by NilsRo. Runtime identity and
+APIs are `usteer-pro` only; upstream attribution is retained here and in the
+license/source headers.
 
-- Synchronization of Neighbor Reports between multiple APs
-- Policy-based decisions for probe- / association- / authentication requests received from STAs
-- Requesting clients to roam to a different BSS based on SNR / signal-level
-- Channel-load based client steering to different BSS
-- Band steering to higher bands if possible
-- Using different level of aggressiveness
+## Runtime namespace
 
-## Installation
+| Item | Path / name |
+|---|---|
+| Daemon | `/usr/sbin/usteer-pro` |
+| Init script | `/etc/init.d/usteer-pro` |
+| UCI config | `/etc/config/usteer-pro` |
+| Ubus object | `usteer-pro` |
+| Syslog identity | `usteer-pro` |
 
-usteer-ng is available as OpenWrt package and can be installed on devices running OpenWrt 21.02+ using opkg or 25.12+ using apk. Usteer-ng conflicts to Usteer as it actually based on the same code. Also it does not really make sense to have two Wifi controllers installed.
+The OpenWrt package recipe and `luci-app-usteer-pro` are maintained by the
+downstream package feed; this repository owns the daemon sources, host tests
+and source runtime assets under `openwrt/usteer-pro/files/`.
 
-Download the package matching your router architecture, place it to e.g. /root/usteer/ and use the following command to install usteer-ng. You can find [apk packages for all architectures here](https://github.com/NilsRo/usteer-ng/actions/workflows/build.yml) including actual OpenWRT snapshot and official latest OpenWRT release.
+## Configuration
 
+UCI is the external configuration interface. The binary embeds the canonical
+option schema and defaults; the init script serializes every canonical option
+and AP class / override section into one `ubus call usteer-pro apply_config`
+request after daemon start and on reload.
+
+```sh
+# Show canonical schema, defaults and profile presets
+ubus call usteer-pro get_schema
+
+# Show the active canonical configuration and steering ring buffer
+ubus call usteer-pro get_config
+ubus call usteer-pro get_events '{"limit": 50}'
+
+# Apply canonical values directly (full replacement; resets defaults first)
+ubus call usteer-pro apply_config '{"schema_version":1,"monitor_only":true}'
 ```
-opkg install /root/usteer/*.ipk
+
+Malformed or out-of-range values are rejected with an error and the last valid
+configuration stays active. Configuration is reset to defaults before each
+apply, so unsupported or legacy keys are never silently accepted.
+
+### AP classes and roles
+
+AP classes are named in `ap_classes`, assigned to radios in
+`ap_class_radios`, and can override per-radio discovery:
+
+- `role`: `normal`, `directional`, `edge`, `last_resort` (or `auto`).
+  `edge` and `last_resort` are protected: they are never kicked or
+  force-disconnected and are excluded from capacity pull-back. `edge` remains a
+  valid steering destination. `last_resort` is fallback-only and requires no
+  better normal candidate, its signal margin and the release-hold expiry.
+- `tier`: `0` disables the tier guard; higher tiers are preferred. Moving to a
+  lower tier is allowed only when it wins by the normal signal margin, never
+  for capacity/load alone.
+- `capacity_weight`: relative capacity share used for load eligibility and
+  capacity pull-back.
+- `signal_offset`: class-level signal bias in dB.
+
+Automatic radio setup never silently applies `edge`, `directional` or
+`last_resort`; those appear as `role_hint`/`role_hint_reason` suggestions in
+node views for operator confirmation.
+
+### Per-MAC overrides
+
+```text
+config mac_overrides 'printer'
+	option mac 'aa:bb:cc:dd:ee:ff'
+	option mode 'sticky'                  # auto|never|sticky
+	option preferred_method 'any'         # any|bss_tm|probe_auth_assoc
+	option forbidden_method 'none'        # none|bss_tm|probe_auth_assoc|kick
+	option aggressiveness '2'             # 0..4
 ```
 
-````
-apk --allow-untrusted add /root/usteer/*.apk
-````
+`never` disables steering for that client; `sticky` biases retaining the
+current AP and refuses capacity/band-only moves. `preferred_method` and
+`forbidden_method` restrict action selection, and `aggressiveness` overrides
+the global level for that client. Global `monitor_only` always wins.
 
-The complete documentation for setting everything up and getting it running: [OpenWRT documentation](https://openwrt.org/docs/guide-user/network/wifi/usteer).
+### Profiles
 
-See projects [Wiki](https://github.com/NilsRo/usteer-ng/wiki) regarding usteer-ng related topics.
+Profiles are explicit presets over documented UCI options; applying one writes
+those options and the init script then applies them through `apply_config`.
+Available profiles (see `get_schema` for the authoritative values):
 
-### Config recommendation
+- `balanced` - safe default for mixed sites.
+- `temporary` - faster convergence for temporary/event venues.
+- `high_density` - tighter load/capacity thresholds.
+- `legacy_iot` - lower steering pressure and polite BSS-TM only.
+- `monitor_only` - observation only; sets `monitor_only=true`.
 
-The default settings are the best in most environments (many users overdo optimizations to it) to support roaming and band steering. At best nothing has to be configured but take care that usteer-ng communication is not done on a public network.
+## Ubus API
+
+- `get_status` - version/uptime, mode, detected profile, topology counts,
+  capabilities and observable warnings.
+- `get_schema` - canonical `schema_version:1` JSON schema with options,
+  defaults, bounds, groups and profiles.
+- `get_config` - active canonical configuration.
+- `apply_config` - validated full replacement.
+- `get_events` - bounded in-memory event ring (`clears_on_restart:true`,
+  `dropped`, `events`), filters: `client`/`mac`, `action`, `severity`, `limit`.
+- `local_info`, `remote_hosts`, `remote_info`, `connected_clients`,
+  `get_clients`, `get_client_info` - topology, node policy metadata and client
+  protocol/override/steering state views.
+
+Steering decisions, skips, attempts, outcomes, cooldowns and forced kicks are
+also logged to syslog under the `usteer-pro` identity.
+
+## Building and verification
+
+Host-only unit and parity tests need only a C compiler and Python 3:
+
+```sh
+make test
+```
+
+This builds and runs the pure policy/config/event-ring tests and verifies
+schema/defaults versus the UCI config, init serializer and profile tables.
+The full OpenWrt package build is performed by the package feed/build server
+because it requires libubox, libubus, libnl-tiny and hostapd headers.
 
 ## Submitting patches
 
-usteer-ng is fully managed in Github. Please contribute via Pull-Requests to the "development" branch.
+Development happens on the `development` branch. Keep policy changes covered by
+host tests and keep config/init/profile tables in schema parity.

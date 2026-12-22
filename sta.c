@@ -82,30 +82,9 @@ usteer_sta_info_timeout(struct usteer_timeout_queue *q, struct usteer_timeout *t
 static void
 usteer_sta_update_aggressiveness(struct sta *sta)
 {
-	struct blob_attr *cur;
-	const char *entry;
-	int rem;
-	char sta_mac[18];
-
-	sprintf(sta_mac, MAC_ADDR_FMT, MAC_ADDR_DATA(sta->addr));
-	sta->aggressiveness = config.aggressiveness;
-	blobmsg_for_each_attr(cur, config.aggressiveness_mac_list, rem) {
-		if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING)
-			continue;
-
-		entry = blobmsg_get_string(cur);
-		if (strlen(entry) != 19 || entry[17] != ',' ||
-		    entry[18] < '0' || entry[18] > '9')
-			continue;
-
-		if (strncmp(entry, sta_mac, 17) != 0)
-			continue;
-
-		sta->aggressiveness = entry[18] - '0';
-		MSG(DEBUG, "Set aggressiveness for station " MAC_ADDR_FMT " from config to %d\n",
-			MAC_ADDR_DATA(sta->addr), sta->aggressiveness);
-		break;
-	}
+	if (!sta)
+		return;
+	sta->aggressiveness = usteer_effective_aggressiveness(sta->addr);
 }
 
 void
@@ -190,11 +169,18 @@ usteer_sta_get(const uint8_t *addr, bool create)
 
 void usteer_sta_disconnected(struct sta_info *si)
 {
+	if (si->connected == STA_CONNECTED && si->node &&
+	    (si->node->fallback_only || si->node->role == AP_CLASS_LAST_RESORT))
+		si->last_resort_left = current_time;
 	si->connected = STA_NOT_CONNECTED;
 	si->signal = NO_SIGNAL;
 	si->kick_time = 0;
 	si->connected_since = 0;
-	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
+	/* Never free a station synchronously from a disconnect callback:
+	 * callers may still record the steering outcome on it.  A zero
+	 * timeout means "expire on the next timer tick". */
+	usteer_sta_info_update_timeout(si, config.local_sta_timeout > 0 ?
+				      config.local_sta_timeout : 1);
 }
 
 void
@@ -236,15 +222,18 @@ usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 
 	sta = usteer_sta_get(addr, true);
 	if (!sta)
-		return -1;
+		return false;
 
 	si = usteer_sta_info_get(sta, node, &create);
 	usteer_sta_info_update(si, signal, false);
 	si->stats[type].requests++;
 
-	diff = si->stats[type].blocked_last_time - current_time;
-	if (diff > config.sta_block_timeout)
-		si->stats[type].blocked_cur = 0;
+	if (si->stats[type].blocked_last_time &&
+	    current_time >= si->stats[type].blocked_last_time) {
+		diff = current_time - si->stats[type].blocked_last_time;
+		if (diff > config.sta_block_timeout)
+			si->stats[type].blocked_cur = 0;
+	}
 
 	ret = usteer_check_request(si, type);
 	if (!ret) {

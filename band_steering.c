@@ -1,165 +1,152 @@
 /*
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307, USA.
- *
- *   Copyright (C) 2022 David Bauer <mail@david-bauer.net>
+ * Band steering trigger.  All actual action selection goes through the
+ * policy core (BSS-TM first when supported, never forced kick for a band
+ * preference, no steering under monitor_only or per-MAC never override).
  */
-
 #include "usteer.h"
 #include "node.h"
 
-void usteer_band_steering_sta_update(struct sta_info *si)
+void
+usteer_band_steering_sta_update(struct sta_info *si)
 {
+	int min_signal;
+
+	if (!si || !si->node)
+		return;
 	if (si->connected == STA_NOT_CONNECTED) {
-		if (si->band_steering.signal_threshold != NO_SIGNAL) {
-			si->band_steering.signal_threshold = NO_SIGNAL;
-		}
+		si->band_steering.signal_threshold = NO_SIGNAL;
+		si->band_steering.below_snr = false;
 		return;
 	}
-	if (!usteer_signal_valid(si->signal)) {
+	if (!policy_signal_valid(si->signal)) {
 		si->band_steering.below_snr = false;
 		return;
 	}
 	if (si->node->freq >= 4000)
 		return;
-	if (!si->sta->seen_5ghz)
+	if (!si->sta || !si->sta->seen_5ghz)
 		return;
 
-	if (config.band_steering_signal_threshold)
-	{
-		if (si->connected != STA_NOT_CONNECTED && si->band_steering.signal_threshold == NO_SIGNAL)
-		{
-			si->band_steering.signal_threshold = si->signal;
-			MSG(DEBUG, "band steering station " MAC_ADDR_FMT " (%s) set threshold %d\n", MAC_ADDR_DATA(si->sta->addr), usteer_node_name(si->node), si->band_steering.signal_threshold);
-			return;
-		}
+	min_signal = usteer_snr_to_signal(si->node, config.band_steering_min_snr);
 
-		/* Adapt signal threshold to actual signal quality */
-		if (si->signal < si->band_steering.signal_threshold) {
-			si->band_steering.signal_threshold--;
-			MSG(DEBUG, "band steering station " MAC_ADDR_FMT " (%s) reduce threshold %d, signal: %d\n", MAC_ADDR_DATA(si->sta->addr), usteer_node_name(si->node), si->band_steering.signal_threshold, si->signal);
-		}
-		if (si->signal < si->band_steering.signal_threshold + config.band_steering_signal_threshold)
+	if (config.band_steering_signal_threshold) {
+		if (si->band_steering.signal_threshold == NO_SIGNAL)
+			si->band_steering.signal_threshold = si->signal;
+
+		if (si->signal >= si->band_steering.signal_threshold) {
+			si->band_steering.signal_threshold = si->signal;
+			si->band_steering.below_snr = false;
+		} else if (si->band_steering.signal_threshold - si->signal >
+			   (int) config.band_steering_signal_threshold) {
 			si->band_steering.below_snr = true;
+		}
 	}
-	if (si->signal < usteer_snr_to_signal(si->node, config.band_steering_min_snr))
+	if (si->signal < min_signal)
 		si->band_steering.below_snr = true;
 }
 
-bool usteer_band_steering_is_target(struct usteer_local_node *ln, struct usteer_node *node)
+bool
+usteer_band_steering_is_target(struct usteer_local_node *ln,
+			       struct usteer_node *node)
 {
+	if (!ln || !node)
+		return false;
 	if (&ln->node == node)
 		return false;
-
+	if (config.monitor_only)
+		return false;
 	if (strcmp(ln->node.ssid, node->ssid))
 		return false;
-
+	if (node->disabled)
+		return false;
 	if (node->freq < 4000)
 		return false;
-
-	/* Never treat a last-resort radio as a band steering target */
-	if (config.ap_class_weighting && node->role == AP_CLASS_LAST_RESORT)
+	if (usteer_policy_last_resort(node) ||
+	    node->role == AP_CLASS_LAST_RESORT)
 		return false;
-
 	if (!usteer_policy_node_below_max_assoc(node))
 		return false;
-	
-	/* ToDo: Skip nodes with active load-kick */
-	
 	return true;
- }
+}
 
-
-static bool usteer_band_steering_has_target_iface(struct usteer_local_node *ln)
+static struct usteer_node *
+usteer_band_steering_best_target(struct usteer_local_node *ln,
+				 struct usteer_node *from)
 {
 	struct usteer_node *node;
+	struct usteer_node *best = NULL;
 
 	for_each_local_node(node) {
-		if (usteer_band_steering_is_target(ln, node))
+		if (!usteer_band_steering_is_target(ln, node))
+			continue;
+		/* Prefer same SSID and a less loaded radio. */
+		if (!strcmp(node->ssid, from->ssid) && node->n_assoc == 0)
+			return node;
+		if (!best || node->use_pct < best->use_pct ||
+		    (node->use_pct == best->use_pct &&
+		     node->capacity_weight > best->capacity_weight))
+			best = node;
+	}
+	return best;
+}
+
+static bool
+usteer_band_steering_has_target_iface(struct usteer_local_node *ln)
+{
+	struct usteer_node *target;
+
+	for_each_local_node(target) {
+		if (usteer_band_steering_is_target(ln, target))
 			return true;
 	}
-
 	return false;
 }
 
-void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
+void
+usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 {
-	unsigned int min_count = DIV_ROUND_UP(config.band_steering_interval, config.local_sta_update);
+	unsigned int min_count;
 	struct sta_info *si;
-	uint32_t disassoc_timer;
-	uint32_t validity_period;
 
-	if (!config.band_steering_interval)
+	if (!config.band_steering_interval || config.monitor_only)
 		return;
-
-	/* Band-Steering is only available on 2.4 GHz interfaces */
 	if (ln->node.freq > 4000)
 		return;
-
-	/* Check if we have an interface we can steer to */
 	if (!usteer_band_steering_has_target_iface(ln))
 		return;
-
-	/* Only steer every interval */
+	min_count = config.local_sta_update ?
+		DIV_ROUND_UP(config.band_steering_interval,
+			     config.local_sta_update) : 1;
 	if (ln->band_steering_interval < min_count) {
 		ln->band_steering_interval++;
 		return;
 	}
-
 	ln->band_steering_interval = 0;
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
-		/* Check if client supports 5Ghz */
-		if (!si->sta->seen_5ghz)
-			continue;
+		struct usteer_node *target;
 
-		/* Without a valid signal measurement we cannot band steer */
-		if (!usteer_signal_valid(si->signal))
+		if (!si->sta || !si->sta->seen_5ghz)
 			continue;
-
-		/* Check if client is eligable to be steerd */
+		if (!policy_signal_valid(si->signal))
+			continue;
 		if (!usteer_policy_can_perform_roam(si))
 			continue;
-
-		/* AP class: do not push a client off an edge / last resort node */
 		if (usteer_policy_class_gated(si))
 			continue;
-
-		/* Skip clients with insufficient SNR-state */
+		if (usteer_steering_allowed_for_sta(si, NULL) == false)
+			continue;
 		if (si->band_steering.below_snr) {
 			si->band_steering.below_snr = false;
 			continue;
 		}
-
-		/* Skip if in validity period */
 		if (current_time < si->roam_transition_request_validity_end)
 			continue;
-
-		if (si->bss_transition) {
-			si->roam_transition_request_validity_end = current_time + 10000;
-			validity_period = 10000 / usteer_local_node_get_beacon_interval(ln); /* ~ 10 seconds */
-			if (si->sta->aggressiveness >= 2) {
-				if (!si->kick_time)
-					si->kick_time = current_time + config.roam_kick_delay;
-				if (si->sta->aggressiveness >= 3)
-					disassoc_timer = (si->kick_time - current_time) / usteer_local_node_get_beacon_interval(ln);
-				else
-					disassoc_timer = 0;
-				usteer_ubus_band_steering_request(si, 0, true, disassoc_timer, true, validity_period);
-			} else
-				usteer_ubus_band_steering_request(si, 0, false, 0, true, validity_period);
-		}
-
-		si->band_steering.below_snr = false;
+		target = usteer_band_steering_best_target(ln, &ln->node);
+		if (!target)
+			continue;
+		usteer_policy_try_steer(si, target,
+					POLICY_STEER_BAND_PREFERENCE,
+					false, false, false);
 	}
 }

@@ -12,13 +12,26 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307, USA.
  *
- *   Copyright (C) 2020 embedd.ch 
- *   Copyright (C) 2020 Felix Fietkau <nbd@nbd.name> 
- *   Copyright (C) 2020 John Crispin <john@phrozen.org> 
+ *   Copyright (C) 2020 embedd.ch
+ *   Copyright (C) 2020 Felix Fietkau <nbd@nbd.name>
+ *   Copyright (C) 2020 John Crispin <john@phrozen.org>
  */
+
+#include <string.h>
 
 #include "usteer.h"
 #include "remote.h"
+
+#define STR_ATTR_MAX 255
+
+static int
+get_int32(struct blob_attr *attr)
+{
+	if (!attr || blob_len(attr) < sizeof(int32_t))
+		return 0;
+
+	return blob_get_int32(attr);
+}
 
 bool parse_apmsg(struct apmsg *msg, struct blob_attr *data)
 {
@@ -30,6 +43,10 @@ bool parse_apmsg(struct apmsg *msg, struct blob_attr *data)
 	};
 	struct blob_attr *tb[__APMSG_MAX];
 
+	if (!msg || !data)
+		return false;
+	memset(msg, 0, sizeof(*msg));
+	memset(tb, 0, sizeof(tb));
 	blob_parse(data, tb, policy, __APMSG_MAX);
 	if (!tb[APMSG_ID] || !tb[APMSG_SEQ] || !tb[APMSG_NODES])
 		return false;
@@ -42,19 +59,11 @@ bool parse_apmsg(struct apmsg *msg, struct blob_attr *data)
 	return true;
 }
 
-static int
-get_int32(struct blob_attr *attr)
-{
-	if (!attr)
-		return 0;
-
-	return blob_get_int32(attr);
-}
-
 bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 {
 	static const struct blob_attr_info policy[__APMSG_NODE_MAX] = {
 		[APMSG_NODE_NAME] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_SSID] = { .type = BLOB_ATTR_STRING },
 		[APMSG_NODE_BSSID] = { .type = BLOB_ATTR_BINARY },
 		[APMSG_NODE_FREQ] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_N_ASSOC] = { .type = BLOB_ATTR_INT32 },
@@ -69,32 +78,40 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 		[APMSG_NODE_AP_CLASS] = { .type = BLOB_ATTR_STRING },
 		[APMSG_NODE_AP_TIER] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_CAPACITY_WEIGHT] = { .type = BLOB_ATTR_INT32 },
-		[APMSG_NODE_ANTENNA_GAIN] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_SIGNAL_OFFSET] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_ROLE] = { .type = BLOB_ATTR_STRING },
 		[APMSG_NODE_USE_PCT] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_RADIO] = { .type = BLOB_ATTR_STRING },
 		[APMSG_NODE_RADIO_N_ASSOC] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_RADIO_LOAD] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_RADIO_HWMODE] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_RADIO_HTMODE] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_RADIO_GENERATION] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_RADIO_WIDTH] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_RADIO_STREAMS] = { .type = BLOB_ATTR_INT32 },
 	};
 	struct blob_attr *tb[__APMSG_NODE_MAX];
 	struct blob_attr *cur;
 
+	if (!msg || !data)
+		return false;
+	memset(msg, 0, sizeof(*msg));
+	memset(tb, 0, sizeof(tb));
 	blob_parse(data, tb, policy, __APMSG_NODE_MAX);
 	if (!tb[APMSG_NODE_NAME] ||
+	    !tb[APMSG_NODE_SSID] ||
 	    !tb[APMSG_NODE_BSSID] ||
 	    blob_len(tb[APMSG_NODE_BSSID]) != 6 ||
 	    !tb[APMSG_NODE_FREQ] ||
 	    !tb[APMSG_NODE_N_ASSOC] ||
-	    !tb[APMSG_NODE_STATIONS] ||
-	    !tb[APMSG_NODE_SSID])
+	    !tb[APMSG_NODE_STATIONS])
 		return false;
-
 	msg->name = blob_data(tb[APMSG_NODE_NAME]);
+	msg->ssid = blob_data(tb[APMSG_NODE_SSID]);
+	msg->bssid = blob_data(tb[APMSG_NODE_BSSID]);
 	msg->n_assoc = blob_get_int32(tb[APMSG_NODE_N_ASSOC]);
 	msg->freq = blob_get_int32(tb[APMSG_NODE_FREQ]);
 	msg->stations = tb[APMSG_NODE_STATIONS];
-	msg->ssid = blob_data(tb[APMSG_NODE_SSID]);
-	msg->bssid = blob_data(tb[APMSG_NODE_BSSID]);
 
 	msg->noise = get_int32(tb[APMSG_NODE_NOISE]);
 	msg->load = get_int32(tb[APMSG_NODE_LOAD]);
@@ -105,7 +122,8 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 		blob_data(tb[APMSG_NODE_ROLE]) : NULL;
 	msg->ap_tier = get_int32(tb[APMSG_NODE_AP_TIER]);
 	msg->capacity_weight = get_int32(tb[APMSG_NODE_CAPACITY_WEIGHT]);
-	msg->antenna_gain = get_int32(tb[APMSG_NODE_ANTENNA_GAIN]);
+	msg->signal_offset = get_int32(tb[APMSG_NODE_SIGNAL_OFFSET]);
+	msg->has_signal_offset = tb[APMSG_NODE_SIGNAL_OFFSET] != NULL;
 	msg->use_pct = get_int32(tb[APMSG_NODE_USE_PCT]);
 	msg->has_use_pct = tb[APMSG_NODE_USE_PCT] != NULL;
 	msg->radio = tb[APMSG_NODE_RADIO] ?
@@ -114,32 +132,37 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	msg->has_radio_n_assoc = tb[APMSG_NODE_RADIO_N_ASSOC] != NULL;
 	msg->radio_load = get_int32(tb[APMSG_NODE_RADIO_LOAD]);
 	msg->has_radio_load = tb[APMSG_NODE_RADIO_LOAD] != NULL;
+	msg->radio_hwmode = tb[APMSG_NODE_RADIO_HWMODE] ?
+		blob_data(tb[APMSG_NODE_RADIO_HWMODE]) : NULL;
+	msg->radio_htmode = tb[APMSG_NODE_RADIO_HTMODE] ?
+		blob_data(tb[APMSG_NODE_RADIO_HTMODE]) : NULL;
+	msg->radio_generation = get_int32(tb[APMSG_NODE_RADIO_GENERATION]);
+	msg->radio_width = get_int32(tb[APMSG_NODE_RADIO_WIDTH]);
+	msg->radio_streams = get_int32(tb[APMSG_NODE_RADIO_STREAMS]);
+	msg->has_radio_caps = tb[APMSG_NODE_RADIO_GENERATION] ||
+		tb[APMSG_NODE_RADIO_HWMODE] || tb[APMSG_NODE_RADIO_HTMODE];
+
+	msg->channel = get_int32(tb[APMSG_NODE_CHANNEL]);
+	msg->op_class = get_int32(tb[APMSG_NODE_OP_CLASS]);
+
 	msg->rrm_nr = NULL;
-
-	if (tb[APMSG_NODE_CHANNEL] && tb[APMSG_NODE_OP_CLASS]) {
-		msg->channel = blob_get_int32(tb[APMSG_NODE_CHANNEL]);
-		msg->op_class = blob_get_int32(tb[APMSG_NODE_OP_CLASS]);
-	}
-
 	cur = tb[APMSG_NODE_RRM_NR];
-	if (cur && blob_len(cur) >= sizeof(struct blob_attr) &&
-	    blob_len(cur) >= blob_pad_len(blob_data(cur))) {
+	if (cur && blob_len(cur) >= sizeof(struct blob_attr)) {
+		struct blob_attr *inner = blob_data(cur);
 		int rem;
 
-		msg->rrm_nr = blob_data(cur);
-
-		blobmsg_for_each_attr(cur, msg->rrm_nr, rem) {
-			if (blobmsg_check_attr(cur, false))
-				continue;
-			if (blobmsg_type(cur) == BLOBMSG_TYPE_STRING)
-				continue;
-			msg->rrm_nr = NULL;
-			break;
+		if (blob_len(cur) >= blob_raw_len(inner) &&
+		    !blobmsg_check_attr(inner, false) &&
+		    blobmsg_type(inner) == BLOBMSG_TYPE_ARRAY) {
+			msg->rrm_nr = inner;
+			blobmsg_for_each_attr(cur, inner, rem) {
+				if (blobmsg_check_attr(cur, false) ||
+				    blobmsg_type(cur) != BLOBMSG_TYPE_STRING) {
+					msg->rrm_nr = NULL;
+					break;
+				}
+			}
 		}
-
-		if (msg->rrm_nr &&
-		    blobmsg_type(msg->rrm_nr) != BLOBMSG_TYPE_ARRAY)
-			msg->rrm_nr = NULL;
 	}
 
 	msg->node_info = tb[APMSG_NODE_NODE_INFO];
@@ -162,6 +185,10 @@ bool parse_apmsg_sta(struct apmsg_sta *msg, struct blob_attr *data)
 	};
 	struct blob_attr *tb[__APMSG_STA_MAX];
 
+	if (!msg || !data)
+		return false;
+	memset(msg, 0, sizeof(*msg));
+	memset(tb, 0, sizeof(tb));
 	blob_parse(data, tb, policy, __APMSG_STA_MAX);
 	if (!tb[APMSG_STA_ADDR] ||
 	    !tb[APMSG_STA_SIGNAL] ||

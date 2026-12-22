@@ -1,4 +1,3 @@
-/Makefile
 CMakeCache.txt
 CMakeFiles
 *.cmake
@@ -9,4 +8,4 @@ install_manifest.txt
 .vscode/
 *.patch
 *.orig
-
+/usteer-pro
