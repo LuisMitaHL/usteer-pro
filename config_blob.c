@@ -44,38 +44,26 @@ blobmsg_to_i64(struct blob_attr *attr, int64_t *out)
 		return false;
 
 	switch (blobmsg_type(attr)) {
-	case BLOBMSG_TYPE_INT8: {
-		int8_t v;
-		if (blobmsg_data_len(attr) < sizeof(v))
+	case BLOBMSG_TYPE_INT8:
+		if (blobmsg_data_len(attr) < sizeof(uint8_t))
 			return false;
-		memcpy(&v, blobmsg_data(attr), sizeof(v));
-		*out = v;
+		*out = (int8_t)blobmsg_get_u8(attr);
 		return true;
-	}
-	case BLOBMSG_TYPE_INT16: {
-		int16_t v;
-		if (blobmsg_data_len(attr) < sizeof(v))
+	case BLOBMSG_TYPE_INT16:
+		if (blobmsg_data_len(attr) < sizeof(uint16_t))
 			return false;
-		memcpy(&v, blobmsg_data(attr), sizeof(v));
-		*out = v;
+		*out = (int16_t)blobmsg_get_u16(attr);
 		return true;
-	}
-	case BLOBMSG_TYPE_INT32: {
-		int32_t v;
-		if (blobmsg_data_len(attr) < sizeof(v))
+	case BLOBMSG_TYPE_INT32:
+		if (blobmsg_data_len(attr) < sizeof(uint32_t))
 			return false;
-		memcpy(&v, blobmsg_data(attr), sizeof(v));
-		*out = v;
+		*out = (int32_t)blobmsg_get_u32(attr);
 		return true;
-	}
-	case BLOBMSG_TYPE_INT64: {
-		int64_t v;
-		if (blobmsg_data_len(attr) < sizeof(v))
+	case BLOBMSG_TYPE_INT64:
+		if (blobmsg_data_len(attr) < sizeof(uint64_t))
 			return false;
-		memcpy(&v, blobmsg_data(attr), sizeof(v));
-		*out = v;
+		*out = (int64_t)blobmsg_get_u64(attr);
 		return true;
-	}
 	default:
 		return false;
 	}
