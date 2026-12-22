@@ -95,6 +95,17 @@ uci_usteer() {
 	done
 }
 
+set_host_info() {
+	local hostname="$(uci -q get system.@system[0].hostname)"
+	[ -n "$hostname" ] || hostname="$(cat /proc/sys/kernel/hostname)"
+
+	json_init
+	json_add_string node "*"
+	json_add_object data
+	json_add_string hostname "$hostname"
+	json_close_object
+	ubus call usteer set_node_data "$(json_dump)"
+}
 
 load_config() {
 	[ "$ENABLED" -gt 0 ] || return
@@ -112,6 +123,7 @@ load_config() {
 	config_foreach uci_usteer usteer
 
 	ubus call usteer set_config "$(json_dump)"
+	set_host_info
 }
 
 reload_service() {
