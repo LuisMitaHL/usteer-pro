@@ -86,6 +86,9 @@ struct apmsg_node {
 	const char *radio;
 	int radio_n_assoc;
 	int radio_load;
+	bool has_use_pct;
+	bool has_radio_n_assoc;
+	bool has_radio_load;
 };
 
 enum {

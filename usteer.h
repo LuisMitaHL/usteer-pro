@@ -32,6 +32,16 @@
 
 #define NO_SIGNAL 0xff
 
+static inline bool usteer_signal_valid(int signal)
+{
+	return signal < 0 && signal != NO_SIGNAL;
+}
+
+static inline bool usteer_noise_valid(int noise)
+{
+	return noise < 0;
+}
+
 #define __STR(x)		#x
 #define _STR(x)			__STR(x)
 
@@ -118,6 +128,7 @@ struct usteer_node {
 	char radio[32];
 	int radio_n_assoc;
 	int radio_load;
+	bool radio_stats_valid;
 
 	/* configured AP class (capacity tier / role), see uci "ap_class" */
 	char ap_class[64];

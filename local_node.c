@@ -1205,6 +1205,7 @@ void usteer_policy_node_class_update(struct usteer_node *node)
 		n->role = role;
 		n->radio_n_assoc = total_assoc;
 		n->radio_load = radio_load;
+		n->radio_stats_valid = true;
 		n->use_pct = use;
 	}
 }

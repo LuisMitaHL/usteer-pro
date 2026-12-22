@@ -107,10 +107,13 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	msg->capacity_weight = get_int32(tb[APMSG_NODE_CAPACITY_WEIGHT]);
 	msg->antenna_gain = get_int32(tb[APMSG_NODE_ANTENNA_GAIN]);
 	msg->use_pct = get_int32(tb[APMSG_NODE_USE_PCT]);
+	msg->has_use_pct = tb[APMSG_NODE_USE_PCT] != NULL;
 	msg->radio = tb[APMSG_NODE_RADIO] ?
 		blob_data(tb[APMSG_NODE_RADIO]) : NULL;
 	msg->radio_n_assoc = get_int32(tb[APMSG_NODE_RADIO_N_ASSOC]);
+	msg->has_radio_n_assoc = tb[APMSG_NODE_RADIO_N_ASSOC] != NULL;
 	msg->radio_load = get_int32(tb[APMSG_NODE_RADIO_LOAD]);
+	msg->has_radio_load = tb[APMSG_NODE_RADIO_LOAD] != NULL;
 	msg->rrm_nr = NULL;
 
 	if (tb[APMSG_NODE_CHANNEL] && tb[APMSG_NODE_OP_CLASS]) {

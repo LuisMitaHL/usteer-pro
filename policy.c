@@ -17,15 +17,28 @@
  *   Copyright (C) 2020 John Crispin <john@phrozen.org> 
  */
 
+#include <limits.h>
 #include "usteer.h"
 #include "node.h"
 #include "event.h"
 
+static int
+node_radio_n_assoc(struct usteer_node *node)
+{
+	return node->radio_stats_valid ? node->radio_n_assoc : node->n_assoc;
+}
+
+static int
+node_radio_load(struct usteer_node *node)
+{
+	return node->radio_stats_valid ? node->radio_load : node->load;
+}
+
 static bool
 below_assoc_threshold(struct usteer_node *node_cur, struct usteer_node *node_new)
 {
-	int n_assoc_cur = node_cur->radio_n_assoc ? node_cur->radio_n_assoc : node_cur->n_assoc;
-	int n_assoc_new = node_new->radio_n_assoc ? node_new->radio_n_assoc : node_new->n_assoc;
+	int n_assoc_cur = node_radio_n_assoc(node_cur);
+	int n_assoc_new = node_radio_n_assoc(node_new);
 	bool ref_5g = node_cur->freq > 4000;
 	bool node_5g = node_new->freq > 4000;
 
@@ -47,10 +60,16 @@ better_signal_strength(struct sta_info *si_cur, struct sta_info *si_new)
 {
 	struct usteer_node *node_cur = si_cur->node;
 	struct usteer_node *node_new = si_new->node;
-	const bool is_better = si_new->signal - si_cur->signal
-				> (int) config.signal_diff_threshold;
 	bool current_is_2ghz = node_cur->freq < 4000;
 	bool new_is_2ghz = node_new->freq < 4000;
+	bool is_better;
+
+	if (!usteer_signal_valid(si_cur->signal) ||
+	    !usteer_signal_valid(si_new->signal))
+		return 0;
+
+	is_better = si_new->signal - si_cur->signal
+		    > (int) config.signal_diff_threshold;
 
 	if (current_is_2ghz != new_is_2ghz) {
 		if (!new_is_2ghz &&
@@ -87,6 +106,9 @@ bool usteer_policy_class_gated(struct sta_info *si)
 {
 	struct usteer_node *node = si->node;
 
+	if (!usteer_signal_valid(si->signal))
+		return true;
+
 	if (!config.ap_class_band_gating)
 		return false;
 
@@ -111,6 +133,9 @@ last_resort_eligible(struct sta_info *si)
 {
 	struct usteer_node *node = si->node;
 	int min_signal;
+
+	if (!usteer_signal_valid(si->signal))
+		return false;
 
 	min_signal = node->antenna_gain;
 	if (config.coverage_floor)
@@ -160,6 +185,10 @@ has_better_capacity(struct sta_info *si_cur, struct sta_info *si_new)
 	if (!config.ap_class_weighting)
 		return false;
 
+	if (!usteer_signal_valid(si_cur->signal) ||
+	    !usteer_signal_valid(si_new->signal))
+		return false;
+
 	diff = (int) node_cur->use_pct - (int) node_new->use_pct;
 	if (diff < 0)
 		diff = -diff;
@@ -195,8 +224,8 @@ capacity_above_load_target(struct usteer_node *node)
 static bool
 above_load_threshold(struct usteer_node *node)
 {
-	int n_assoc = node->radio_n_assoc ? node->radio_n_assoc : node->n_assoc;
-	int load = node->radio_load ? node->radio_load : node->load;
+	int n_assoc = node_radio_n_assoc(node);
+	int load = node_radio_load(node);
 
 	return n_assoc >= config.load_kick_min_clients &&
 	       load > config.load_kick_threshold;
@@ -217,6 +246,9 @@ usteer_policy_node_below_max_assoc(struct usteer_node *node)
 static bool
 over_min_signal(struct usteer_node *node, int signal)
 {
+	if (!usteer_signal_valid(signal))
+		return false;
+
 	if (config.min_snr && signal < usteer_snr_to_signal(node, config.min_snr))
 		return false;
 
@@ -233,6 +265,10 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 	struct usteer_node *new_node = si_new->node;
 	int new_signal = si_new->signal;
 	uint32_t reasons = 0;
+
+	if (!usteer_signal_valid(si_cur->signal) ||
+	    !usteer_signal_valid(si_new->signal))
+		return 0;
 
 	if (!usteer_policy_node_below_max_assoc(new_node))
 		return 0;
@@ -263,6 +299,9 @@ candidate_rank(struct sta_info *si, uint32_t reasons)
 {
 	int weight = config.ap_class_weighting;
 
+	if (!usteer_signal_valid(si->signal))
+		return INT_MIN;
+
 	if (!weight)
 		return si->signal;
 
@@ -276,8 +315,14 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 	struct sta *sta = si_ref->sta;
 	uint32_t reasons, candidate_reasons = 0;
 
+	if (!usteer_signal_valid(si_ref->signal))
+		return NULL;
+
 	list_for_each_entry(si, &sta->nodes, list) {
 		if (si == si_ref)
+			continue;
+
+		if (!usteer_signal_valid(si->signal))
 			continue;
 
 		if (current_time - si->seen > config.seen_policy_timeout)
@@ -330,7 +375,7 @@ usteer_snr_to_signal(struct usteer_node *node, int snr)
 	if (snr < 0)
 		return snr;
 
-	if (node->noise)
+	if (usteer_noise_valid(node->noise))
 		noise = node->noise;
 
 	return noise + snr;
@@ -357,7 +402,8 @@ usteer_check_request(struct sta_info *si, enum usteer_event_type type)
 		 *
 		 * Otherwise, the client potentially ends up in a assoc - kick loop.
 		 */
-		if (config.min_snr && si->signal < usteer_snr_to_signal(si->node, config.min_snr)) {
+		if (usteer_signal_valid(si->signal) && config.min_snr &&
+		    si->signal < usteer_snr_to_signal(si->node, config.min_snr)) {
 			ev.reason = UEV_REASON_LOW_SIGNAL;
 			ev.threshold.cur = si->signal;
 			ev.threshold.ref = usteer_snr_to_signal(si->node, config.min_snr);
@@ -369,7 +415,7 @@ usteer_check_request(struct sta_info *si, enum usteer_event_type type)
 	}
 
 	min_signal = usteer_snr_to_signal(si->node, config.min_connect_snr);
-	if (si->signal < min_signal) {
+	if (usteer_signal_valid(si->signal) && si->signal < min_signal) {
 		ev.reason = UEV_REASON_LOW_SIGNAL;
 		ev.threshold.cur = si->signal;
 		ev.threshold.ref = min_signal;
@@ -420,7 +466,10 @@ out:
 static bool
 is_more_kickable(struct sta_info *si_cur, struct sta_info *si_new)
 {
-	if (!si_cur)
+	if (!si_new || !usteer_signal_valid(si_new->signal))
+		return false;
+
+	if (!si_cur || !usteer_signal_valid(si_cur->signal))
 		return true;
 
 	if (si_new->kick_count > si_cur->kick_count)
@@ -768,6 +817,10 @@ bool usteer_policy_can_perform_roam(struct sta_info *si)
 	if (si->connected != STA_CONNECTED)
 		return false;
 
+	/* Never steer using a missing / invalid signal measurement */
+	if (!usteer_signal_valid(si->signal))
+		return false;
+
 	/* Only trigger for STA with active roaming */
 	if (!si->sta->aggressiveness)
 		return false;
@@ -955,6 +1008,11 @@ usteer_local_node_snr_kick(struct usteer_local_node *ln)
 		if (si->connected != STA_CONNECTED)
 			continue;
 
+		if (!usteer_signal_valid(si->signal)) {
+			si->below_min_snr = 0;
+			continue;
+		}
+
 		if (si->signal >= min_signal) {
 			si->below_min_snr = 0;
 			continue;
@@ -991,8 +1049,8 @@ usteer_local_node_load_kick(struct usteer_local_node *ln)
 	    !config.load_kick_delay)
 		return;
 
-	int load = node->radio_load ? node->radio_load : node->load;
-	int n_assoc = node->radio_n_assoc ? node->radio_n_assoc : node->n_assoc;
+	int load = node_radio_load(node);
+	int n_assoc = node_radio_n_assoc(node);
 
 	if (load < config.load_kick_threshold) {
 		if (!ln->load_thr_count)
@@ -1027,6 +1085,9 @@ usteer_local_node_load_kick(struct usteer_local_node *ln)
 		struct sta_info *tmp;
 
 		if (si->connected != STA_CONNECTED)
+			continue;
+
+		if (!usteer_signal_valid(si->signal))
 			continue;
 
 		/* A gated station does not get kicked (edge / last resort) */
@@ -1075,6 +1136,11 @@ usteer_local_node_perform_kick(struct usteer_local_node *ln)
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		if (!si->kick_time || si->kick_time > current_time)
 			continue;
+
+		if (!usteer_signal_valid(si->signal)) {
+			si->kick_time = 0;
+			continue;
+		}
 
 		/* Do not force a station off an edge / last-resort node */
 		if (usteer_policy_class_gated(si)) {

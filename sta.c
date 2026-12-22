@@ -191,6 +191,7 @@ usteer_sta_get(const uint8_t *addr, bool create)
 void usteer_sta_disconnected(struct sta_info *si)
 {
 	si->connected = STA_NOT_CONNECTED;
+	si->signal = NO_SIGNAL;
 	si->kick_time = 0;
 	si->connected_since = 0;
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
@@ -199,6 +200,9 @@ void usteer_sta_disconnected(struct sta_info *si)
 void
 usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 {
+	if (!usteer_signal_valid(signal))
+		signal = NO_SIGNAL;
+
 	/* ignore probe request signal when connected */
 	if (si->connected == STA_CONNECTED && si->signal != NO_SIGNAL && !avg)
 		signal = NO_SIGNAL;

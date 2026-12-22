@@ -182,7 +182,7 @@ interface_add_station(struct usteer_remote_node *node, struct blob_attr *data)
 
 	connect_change = si->connected != msg.connected;
 	si->connected = msg.connected;
-	si->signal = msg.signal;
+	si->signal = usteer_signal_valid(msg.signal) ? msg.signal : NO_SIGNAL;
 	si->seen = current_time - msg.seen;
 	si->last_connected = current_time - msg.last_connected;
 
@@ -301,7 +301,7 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 	node->node.op_class = msg.op_class;
 	node->node.n_assoc = msg.n_assoc;
 	node->node.max_assoc = msg.max_assoc;
-	node->node.noise = msg.noise;
+	node->node.noise = usteer_noise_valid(msg.noise) ? msg.noise : 0;
 	node->node.load = msg.load;
 
 	memcpy(node->node.bssid, msg.bssid, sizeof(node->node.bssid));
@@ -315,9 +315,12 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 	node->node.ap_tier = msg.ap_tier;
 	node->node.capacity_weight = msg.capacity_weight;
 	node->node.antenna_gain = msg.antenna_gain;
-	node->node.use_pct = msg.use_pct;
-	node->node.radio_n_assoc = msg.radio_n_assoc ? msg.radio_n_assoc : msg.n_assoc;
-	node->node.radio_load = msg.radio_load ? msg.radio_load : msg.load;
+	node->node.use_pct = msg.has_use_pct ? msg.use_pct : 0;
+	node->node.radio_n_assoc = msg.has_radio_n_assoc ?
+		msg.radio_n_assoc : msg.n_assoc;
+	node->node.radio_load = msg.has_radio_load ?
+		msg.radio_load : msg.load;
+	node->node.radio_stats_valid = true;
 	snprintf(node->node.radio, sizeof(node->node.radio), "%s",
 		 msg.radio ? msg.radio : msg.name);
 	node->node.role = AP_CLASS_DEFAULT;
@@ -331,7 +334,7 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 
 	/* Older peers do not send the class fields: derive the load ratio
 	 * from the reported client count so capacity rules keep working */
-	if (!msg.use_pct && node->node.capacity_weight > 0) {
+	if (!msg.has_use_pct && node->node.capacity_weight > 0) {
 		int use = DIV_ROUND_UP(node->node.n_assoc * 100,
 				       node->node.capacity_weight);
 
@@ -602,7 +605,8 @@ static void usteer_send_sta_info(struct sta_info *sta)
 	blob_put_int8(&buf, APMSG_STA_SEEN_2GHZ, sta->sta->seen_2ghz);
 	blob_put_int8(&buf, APMSG_STA_SEEN_5GHZ, sta->sta->seen_5ghz);
 	blob_put_int8(&buf, APMSG_STA_SEEN_6GHZ, sta->sta->seen_6ghz);
-	blob_put_int32(&buf, APMSG_STA_SIGNAL, sta->signal);
+	blob_put_int32(&buf, APMSG_STA_SIGNAL,
+		       usteer_signal_valid(sta->signal) ? sta->signal : 0);
 	blob_put_int32(&buf, APMSG_STA_SEEN, seen);
 	blob_put_int32(&buf, APMSG_STA_LAST_CONNECTED, last_connected);
 	blob_put_int32(&buf, APMSG_STA_TIMEOUT, config.local_sta_timeout - seen);

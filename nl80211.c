@@ -127,8 +127,7 @@ static void nl80211_update_node_result(void *priv, struct usteer_survey_data *d)
 	if (d->freq != ln->node.freq)
 		return;
 
-	if (d->noise)
-		ln->node.noise = d->noise;
+	ln->node.noise = usteer_noise_valid(d->noise) ? d->noise : 0;
 
 	if (ln->time) {
 		delta = d->time - ln->time;

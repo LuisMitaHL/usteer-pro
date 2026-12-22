@@ -26,6 +26,10 @@ void usteer_band_steering_sta_update(struct sta_info *si)
 		}
 		return;
 	}
+	if (!usteer_signal_valid(si->signal)) {
+		si->band_steering.below_snr = false;
+		return;
+	}
 	if (si->node->freq >= 4000)
 		return;
 	if (!si->sta->seen_5ghz)
@@ -117,6 +121,10 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		/* Check if client supports 5Ghz */
 		if (!si->sta->seen_5ghz)
+			continue;
+
+		/* Without a valid signal measurement we cannot band steer */
+		if (!usteer_signal_valid(si->signal))
 			continue;
 
 		/* Check if client is eligable to be steerd */
