@@ -1390,6 +1390,7 @@ void usteer_policy_node_class_update(struct usteer_node *node)
 	struct usteer_node *n;
 	const char *radio = usteer_node_radio(node);
 	const char *ap_class = node->ap_class;
+	const char *mapped_class = usteer_ap_class_radio_lookup(radio);
 	char hwmode[16], htmode[24];
 	bool caps_valid;
 	int total_assoc = 0, total_max_assoc = 0, radio_load = 0;
@@ -1416,6 +1417,12 @@ void usteer_policy_node_class_update(struct usteer_node *node)
 	generation = caps_valid ?
 		usteer_radio_generation_from_mode(hwmode, htmode) : 0;
 	width = caps_valid ? usteer_radio_width_from_htmode(htmode) : 0;
+
+	/* The radio mapping is authoritative. A BSS whose radio was not known
+	 * yet (or an unclassed BSS sharing the radio) must not clear the class
+	 * its siblings already resolved. */
+	if (mapped_class && mapped_class[0])
+		ap_class = mapped_class;
 
 	cdef = usteer_ap_class_lookup(ap_class);
 	usteer_ap_class_parse_def(cdef, &def);
