@@ -106,6 +106,13 @@ def main():
           "init must use procd")
     check("procd_add_reload_trigger usteer-pro" in init,
           "init reload trigger must use usteer-pro")
+    allowed_json = {
+        "json_init", "json_add_int", "json_add_string", "json_add_boolean",
+        "json_add_array", "json_add_object", "json_close_array",
+        "json_close_object", "json_dump",
+    }
+    for helper in set(re.findall(r"\bjson_[A-Za-z0-9_]+\b", init)):
+        check(helper in allowed_json, f"init uses unavailable jshn helper {helper}")
     for forbidden in ("set_config", "set_node_data", "delete_node_data", "update_config",
                       "/sbin/usteerd", "/etc/usteer"):
         check(forbidden not in init, f"init contains legacy reference {forbidden}")

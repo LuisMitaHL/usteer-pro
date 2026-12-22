@@ -810,6 +810,7 @@ check_duplicate_fields(struct blob_attr *attr)
 		return true;
 	switch (blobmsg_type(attr)) {
 	case BLOBMSG_TYPE_TABLE:
+	case BLOBMSG_TYPE_UNSPEC:
 		blobmsg_for_each_attr(a, attr, rem_a) {
 			bool after_a = false;
 			an = blobmsg_name(a);
@@ -853,7 +854,12 @@ usteer_config_apply(struct blob_attr *msg)
 
 	config_error[0] = 0;
 	config_schema_mismatch = false;
-	if (!msg || blobmsg_type(msg) != BLOBMSG_TYPE_TABLE) {
+	/*
+	 * ubus invocations arrive as a root blob with an empty/UNSPEC type whose
+	 * children are the JSON object fields; ubusd does not wrap it in a TABLE.
+	 */
+	if (!msg || (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE &&
+		     blobmsg_type(msg) != BLOBMSG_TYPE_UNSPEC)) {
 		set_config_error("configuration must be an object");
 		return -1;
 	}

@@ -250,7 +250,7 @@ load_config() {
 
 	ubus -t 10 wait_for usteer-pro || return 0
 	json_init
-	json_add_u32 schema_version 1
+	json_add_int schema_version 1
 	_load_uci
 	if ! ubus call usteer-pro apply_config "$(json_dump)"; then
 		logger -t usteer-pro "apply_config failed; keeping last valid configuration"
@@ -271,7 +271,6 @@ start_service() {
 
 reload_service() {
 	start
-	load_config
 }
 
 service_started() {
