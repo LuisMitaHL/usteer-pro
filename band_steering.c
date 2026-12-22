@@ -63,6 +63,10 @@ bool usteer_band_steering_is_target(struct usteer_local_node *ln, struct usteer_
 	if (node->freq < 4000)
 		return false;
 
+	/* Never treat a last-resort radio as a band steering target */
+	if (config.ap_class_weighting && node->role == AP_CLASS_LAST_RESORT)
+		return false;
+
 	if (!usteer_policy_node_below_max_assoc(node))
 		return false;
 	
@@ -117,6 +121,10 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 
 		/* Check if client is eligable to be steerd */
 		if (!usteer_policy_can_perform_roam(si))
+			continue;
+
+		/* AP class: do not push a client off an edge / last resort node */
+		if (usteer_policy_class_gated(si))
 			continue;
 
 		/* Skip clients with insufficient SNR-state */

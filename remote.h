@@ -51,6 +51,15 @@ enum {
 	APMSG_NODE_BSSID,
 	APMSG_NODE_CHANNEL,
 	APMSG_NODE_OP_CLASS,
+	APMSG_NODE_AP_CLASS,
+	APMSG_NODE_AP_TIER,
+	APMSG_NODE_CAPACITY_WEIGHT,
+	APMSG_NODE_ANTENNA_GAIN,
+	APMSG_NODE_ROLE,
+	APMSG_NODE_USE_PCT,
+	APMSG_NODE_RADIO,
+	APMSG_NODE_RADIO_N_ASSOC,
+	APMSG_NODE_RADIO_LOAD,
 	__APMSG_NODE_MAX
 };
 
@@ -68,6 +77,15 @@ struct apmsg_node {
 	struct blob_attr *stations;
 	struct blob_attr *rrm_nr;
 	struct blob_attr *node_info;
+	const char *ap_class;
+	int ap_tier;
+	int capacity_weight;
+	int antenna_gain;
+	const char *role;
+	int use_pct;
+	const char *radio;
+	int radio_n_assoc;
+	int radio_load;
 };
 
 enum {

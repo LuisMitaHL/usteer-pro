@@ -28,6 +28,7 @@
 #include <libubus.h>
 #include "utils.h"
 #include "timeout.h"
+#include "event.h"
 
 #define NO_SIGNAL 0xff
 
@@ -73,6 +74,20 @@ enum usteer_kick_reason_code
 	KICK_REASON_BSS_TRANSITION = 12,
 };
 
+enum usteer_ap_class {
+	AP_CLASS_DEFAULT = 0,
+	AP_CLASS_DIRECTIONAL,
+	AP_CLASS_EDGE,
+	AP_CLASS_LAST_RESORT,
+	__AP_CLASS_MAX,
+};
+
+struct usteer_ap_class_cfg {
+	int tier;
+	int capacity_weight;
+	enum usteer_ap_class role;
+};
+
 struct sta_info;
 struct usteer_local_node;
 struct usteer_remote_host;
@@ -97,6 +112,22 @@ struct usteer_node {
 	int n_assoc;
 	int max_assoc;
 	int load;
+
+	/* radio (wiphy) this BSS belongs to; all BSS on one radio share
+	 * airtime, so class/capacity/load are applied per radio */
+	char radio[32];
+	int radio_n_assoc;
+	int radio_load;
+
+	/* configured AP class (capacity tier / role), see uci "ap_class" */
+	char ap_class[64];
+	int ap_tier;
+	int capacity_weight;
+	int antenna_gain;
+	enum usteer_ap_class role;
+
+	/* derived from capacity_weight + load, refreshed on every node update */
+	int use_pct;
 
 	struct {
 		int source;
@@ -216,10 +247,25 @@ struct usteer_config {
 	uint32_t load_kick_min_clients;
 	uint32_t load_kick_reason_code;
 
+	uint32_t ap_class_weighting;
+	bool ap_class_band_gating;
+	uint32_t capacity_hysteresis;
+	uint32_t capacity_max_signal_loss;
+	int32_t coverage_floor;
+	int32_t edge_signal_offset;
+	int32_t last_resort_signal_diff;
+	uint32_t last_resort_release;
+
+	/* Node use ratio refreshes every interval, so a once-per-interval
+	 * policy sweep is enough to see sustained overload; 0 disables it. */
+	uint32_t pull_back_interval;
+
 	const char *node_up_script;
 	uint32_t event_log_mask;
 
 	struct blob_attr *ssid_list;
+	struct blob_attr *ap_classes;
+	struct blob_attr *ap_class_radios;
 };
 
 struct usteer_bss_tm_query {
@@ -283,6 +329,15 @@ struct sta_info {
 		bool below_snr;
 		int signal_threshold;
 	} band_steering;
+
+	/* Pull-back from an over-capacity node: active means the station
+	 * was seen on an overloaded node during the previous sweep; next is
+	 * the earliest time it may be steered (overload must persist). */
+	struct {
+		uint64_t last;
+		uint64_t next;
+		bool active;
+	} pull_back;
 
 	uint64_t kick_time;
 
@@ -359,10 +414,35 @@ void usteer_local_node_kick(struct usteer_local_node *ln);
 
 int usteer_local_node_get_beacon_interval(struct usteer_local_node *ln);
 
+bool usteer_policy_last_resort(struct usteer_node *node);
+bool usteer_policy_class_gated(struct sta_info *si);
+
+static inline bool
+usteer_node_over_capacity(struct usteer_node *node)
+{
+	int target;
+
+	if (!config.ap_class_weighting || !node->capacity_weight)
+		return false;
+
+	/* Target for this radio: it should not hold more than its fair share
+	 * of clients, with hysteresis. With an extra 5-client acceptance
+	 * window so a small venue does not thrash on every assoc. */
+	target = node->capacity_weight;
+	if (target < 1)
+		target = 1;
+
+	return node->n_assoc * 100 >
+	       target * (100 + (int) config.capacity_hysteresis * 2) + 400;
+}
+
 bool usteer_policy_node_below_max_assoc(struct usteer_node *node);
 bool usteer_policy_can_perform_roam(struct sta_info *si);
+bool usteer_policy_can_kick(struct sta_info *si);
 void usteer_policy_trigger_client_scan(struct sta_info *si);
 void usteer_policy_sta_cleanup(struct sta *sta);
+void usteer_policy_node_class_update(struct usteer_node *node);
+
 
 void usteer_band_steering_perform_steer(struct usteer_local_node *ln);
 void usteer_band_steering_sta_update(struct sta_info *si);
@@ -405,11 +485,18 @@ static inline const char *usteer_node_name(struct usteer_node *node)
 void usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val);
 
 struct usteer_local_node *usteer_local_node_by_bssid(uint8_t *bssid);
+struct usteer_local_node *usteer_local_node_find(const char *name);
 struct usteer_remote_node *usteer_remote_node_by_bssid(uint8_t *bssid);
 struct usteer_node *usteer_node_by_bssid(uint8_t *bssid);
 
 struct usteer_node *usteer_node_get_next_neighbor(struct usteer_node *current_node, struct usteer_node *last);
 bool usteer_check_request(struct sta_info *si, enum usteer_event_type type);
+struct sta_info *usteer_policy_find_better_candidate(struct sta_info *si,
+						     struct uevent *ev,
+						     uint32_t criteria);
+
+const char *usteer_ap_class_role_name(enum usteer_ap_class role);
+void usteer_policy_node_class_update(struct usteer_node *node);
 
 void config_set_interfaces(struct blob_attr *data);
 void config_get_interfaces(struct blob_buf *buf);
@@ -419,6 +506,11 @@ void config_get_node_up_script(struct blob_buf *buf);
 
 void config_set_ssid_list(struct blob_attr *data);
 void config_get_ssid_list(struct blob_buf *buf);
+
+void config_set_ap_classes(struct blob_attr *data);
+void config_get_ap_classes(struct blob_buf *buf);
+void config_set_ap_class_radios(struct blob_attr *data);
+void config_get_ap_class_radios(struct blob_buf *buf);
 
 void config_set_aggressiveness_mac_list(struct blob_attr *data);
 void config_get_aggressiveness_mac_list(struct blob_buf *buf);

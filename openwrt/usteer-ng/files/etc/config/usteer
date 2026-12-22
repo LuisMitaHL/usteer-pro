@@ -183,3 +183,67 @@ config usteer
 
 	# List of SSIDs to enable steering on
 	#list ssid_list ''
+
+	# --- AP classes (heterogeneous venue policy) ---
+	# All options are neutral by default; with ap_class_weighting 0 the
+	# daemon runs the classic signal-first policy.
+	#
+	# Weight (0..100) of the AP class model in candidate scoring.
+	#option ap_class_weighting 0
+	#
+	# Refuse steering to radios whose class role is 'last_resort'.
+	#option ap_class_band_gating 0
+	#
+	# Use-percentage delta needed before a client is pulled back to an AP
+	# with more capacity headroom.
+	#option capacity_hysteresis 0
+	#
+	# Maximum dB a client may lose when pulled back for capacity.
+	#option capacity_max_signal_loss 6
+	#
+	# Minimum signal (dBm) a candidate AP must provide before a client is
+	# pulled back; 0 disables the floor.
+	#option coverage_floor 0
+	#
+	# Signal bonus (dB) applied to directional radios when scoring.
+	#option edge_signal_offset 0
+	#
+	# Extra signal advantage a 'last_resort' AP must show.
+	#option last_resort_signal_diff 0
+	#
+	# Reserved: time (ms) a last_resort AP would stay excluded after a
+	# client roams off it. Parsed and exported, but no timer is armed yet,
+	# so it has no effect today. Leave it unset.
+	#option last_resort_release 0
+	#
+	# How long (ms) a radio must stay over its capacity target before a
+	# client is moved off it for capacity. Also spaces consecutive
+	# pull-back attempts on the same client.
+	#option pull_back_interval 30000
+
+	# AP classes are named classes assigned per radio (one physical wiphy,
+	# e.g. phy0, may host several BSS; all BSS on it share airtime, capacity
+	# and the use ratio). Radio names come from
+	# `ubus call usteer local_info` ("radio"). Use `config ap_class_radio`
+	# sections (or the LuCI AP classes tab) to assign a class to a radio.
+	# role is one of: normal | directional | edge | last_resort
+	#
+	#config ap_classes 'wifi6-omni'
+	#	option name 'wifi6-omni'
+	#	option role 'normal'
+	#	option tier '3'
+	#	option capacity_weight '40'
+	#	option signal_offset '0'
+	#
+	#config ap_classes 'wifi4-dir24-last'
+	#	option name 'wifi4-dir24-last'
+	#	option role 'last_resort'
+	#	option tier '0'
+	#	option capacity_weight '4'
+	#	option signal_offset '8'
+
+	# Assign a class to a radio (radio = name from local_info, e.g. phy0).
+	# Every BSS on the radio gets the same class and shared use ratio.
+	#config ap_class_radio 'radio0'
+	#	option radio 'phy0'
+	#	option ap_class 'wifi6-omni'

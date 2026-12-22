@@ -147,6 +147,7 @@ static void nl80211_update_node_result(void *priv, struct usteer_survey_data *d)
 			ln->load_ewma = 0.85 * ln->load_ewma + 0.15 * cur;
 
 		ln->node.load = ln->load_ewma;
+		usteer_policy_node_class_update(&ln->node);
 	}
 }
 

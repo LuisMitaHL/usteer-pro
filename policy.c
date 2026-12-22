@@ -24,8 +24,8 @@
 static bool
 below_assoc_threshold(struct usteer_node *node_cur, struct usteer_node *node_new)
 {
-	int n_assoc_cur = node_cur->n_assoc;
-	int n_assoc_new = node_new->n_assoc;
+	int n_assoc_cur = node_cur->radio_n_assoc ? node_cur->radio_n_assoc : node_cur->n_assoc;
+	int n_assoc_new = node_new->radio_n_assoc ? node_new->radio_n_assoc : node_new->n_assoc;
 	bool ref_5g = node_cur->freq > 4000;
 	bool node_5g = node_new->freq > 4000;
 
@@ -70,11 +70,136 @@ better_signal_strength(struct sta_info *si_cur, struct sta_info *si_new)
 	return is_better ? (1 << UEV_SELECT_REASON_SIGNAL) : 0;
 }
 
+/*
+ * AP class policy helpers.
+ *
+ * Every helper is a no-op unless the matching option is configured, so a
+ * default installation keeps the upstream decision tree. Signal based rules
+ * compare against the node's antenna_gain offset so a modded directional
+ * antenna is not credited extra decibels.
+ */
+bool usteer_policy_last_resort(struct usteer_node *node)
+{
+	return config.last_resort_signal_diff && node->role == AP_CLASS_LAST_RESORT;
+}
+
+bool usteer_policy_class_gated(struct sta_info *si)
+{
+	struct usteer_node *node = si->node;
+
+	if (!config.ap_class_band_gating)
+		return false;
+
+	switch (node->role) {
+	case AP_CLASS_EDGE:
+		return false;
+	case AP_CLASS_DIRECTIONAL:
+		break;
+	case AP_CLASS_LAST_RESORT:
+		return true;
+	default:
+		if (!config.coverage_floor)
+			return false;
+		break;
+	}
+
+	return si->signal < usteer_snr_to_signal(node, config.coverage_floor);
+}
+
+static bool
+last_resort_eligible(struct sta_info *si)
+{
+	struct usteer_node *node = si->node;
+	int min_signal;
+
+	min_signal = node->antenna_gain;
+	if (config.coverage_floor)
+		min_signal += usteer_snr_to_signal(node, config.coverage_floor);
+
+	if (config.min_snr)
+		min_signal -= usteer_snr_to_signal(node, config.min_snr);
+
+	return si->signal - min_signal > (int) config.last_resort_signal_diff;
+}
+
+static bool
+class_candidate_ok(struct sta_info *si, struct usteer_node *node)
+{
+	if (!config.ap_class_weighting)
+		return true;
+
+	/* Last-resort radios are only entered when nothing else works */
+	if (si->node->role == AP_CLASS_LAST_RESORT &&
+	    !(node->role == AP_CLASS_LAST_RESORT &&
+	      last_resort_eligible(si)))
+		return false;
+
+	if (node->ap_tier && si->node->ap_tier > node->ap_tier)
+		return false;
+
+	return true;
+}
+
+static int
+capacity_penalty(struct usteer_node *node)
+{
+	return (int) node->use_pct * (int) config.ap_class_weighting / 100;
+}
+
+/*
+ * True when node_new is measurably less loaded than node_cur, adjusted for
+ * the configured capacity weight of each radio.
+ */
+static bool
+has_better_capacity(struct sta_info *si_cur, struct sta_info *si_new)
+{
+	struct usteer_node *node_cur = si_cur->node;
+	struct usteer_node *node_new = si_new->node;
+	int diff;
+
+	if (!config.ap_class_weighting)
+		return false;
+
+	diff = (int) node_cur->use_pct - (int) node_new->use_pct;
+	if (diff < 0)
+		diff = -diff;
+
+	if (diff < (int) config.capacity_hysteresis)
+		return false;
+
+	if (node_cur->use_pct <= node_new->use_pct)
+		return false;
+
+	if (config.capacity_max_signal_loss &&
+	    si_cur->signal - si_new->signal - node_new->antenna_gain
+	    > (int) config.capacity_max_signal_loss)
+		return false;
+
+	return true;
+}
+
+/*
+ * A node is over its target when the use ratio derived from its AP class
+ * capacity weight is at least 100%: every client above that only lowers
+ * the share of the clients that actually need it.
+ */
+static bool
+capacity_above_load_target(struct usteer_node *node)
+{
+	if (!config.ap_class_weighting || !node->capacity_weight)
+		return false;
+
+	return node->use_pct >= 100;
+}
+
 static bool
 above_load_threshold(struct usteer_node *node)
 {
-	return node->n_assoc >= config.load_kick_min_clients &&
-	       node->load > config.load_kick_threshold;
+	int n_assoc = node->radio_n_assoc ? node->radio_n_assoc : node->n_assoc;
+	int load = node->radio_load ? node->radio_load : node->load;
+
+	return n_assoc >= config.load_kick_min_clients &&
+	       load > config.load_kick_threshold;
 }
 
 static bool
@@ -115,6 +240,9 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 	if (!over_min_signal(new_node, new_signal))
 		return 0;
 
+	if (!class_candidate_ok(si_new, new_node))
+		return 0;
+
 	if (below_assoc_threshold(current_node, new_node) &&
 	    !below_assoc_threshold(new_node, current_node))
 		reasons |= (1 << UEV_SELECT_REASON_NUM_ASSOC);
@@ -124,7 +252,21 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 	if (has_better_load(current_node, new_node))
 		reasons |= (1 << UEV_SELECT_REASON_LOAD);
 
+	if (has_better_capacity(si_cur, si_new))
+		reasons |= (1 << UEV_SELECT_REASON_LOAD);
+
 	return reasons;
+}
+
+static int
+candidate_rank(struct sta_info *si, uint32_t reasons)
+{
+	int weight = config.ap_class_weighting;
+
+	if (!weight)
+		return si->signal;
+
+	return si->signal + si->node->antenna_gain - capacity_penalty(si->node);
 }
 
 static struct sta_info *
@@ -164,13 +306,20 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 		     !(candidate_reasons & (1 << UEV_SELECT_REASON_BAND))) ||
 		    ((reasons & (1 << UEV_SELECT_REASON_BAND)) ==
 		     (candidate_reasons & (1 << UEV_SELECT_REASON_BAND)) &&
-		     si->signal > candidate->signal)) {
+		     candidate_rank(si, reasons) > candidate_rank(candidate, candidate_reasons))) {
 			candidate = si;
 			candidate_reasons = reasons;
 		}
 	}
 
 	return candidate;
+}
+
+struct sta_info *
+usteer_policy_find_better_candidate(struct sta_info *si, struct uevent *ev,
+				    uint32_t criteria)
+{
+	return find_better_candidate(si, ev, criteria, 0);
 }
 
 int
@@ -650,6 +799,24 @@ bool usteer_policy_can_perform_roam(struct sta_info *si)
 	return true;
 }
 
+/*
+ * Kill switch used by the kick path and the band steering / pull-back
+ * triggers: a connected station whose node is deliberately not a steering
+ * target (see usteer_policy_class_gated) must not be pushed off it.
+ * The roam scan state machine only runs for clients already below
+ * roam_scan_snr, so gating it would break edge coverage.
+ */
+bool usteer_policy_can_kick(struct sta_info *si)
+{
+	if (!usteer_policy_can_perform_roam(si))
+		return false;
+
+	if (usteer_policy_class_gated(si))
+		return false;
+
+	return true;
+}
+
 static bool
 usteer_local_node_roam_sm_active(struct sta_info *si, int min_signal)
 {
@@ -661,6 +828,77 @@ usteer_local_node_roam_sm_active(struct sta_info *si, int min_signal)
 		return false;
 
 	return true;
+}
+
+static void
+usteer_local_node_pull_back_sweep(struct usteer_local_node *ln, struct uevent *ev)
+{
+	struct sta_info *si;
+	struct sta_info *best;
+	uint32_t validity_period;
+
+	bool over_capacity;
+
+	if (!config.ap_class_weighting || !config.roam_scan_snr)
+		return;
+
+	over_capacity = capacity_above_load_target(&ln->node);
+
+	usteer_update_time();
+	list_for_each_entry(si, &ln->node.sta_info, node_list) {
+		if (!over_capacity || !usteer_policy_can_kick(si)) {
+			si->pull_back.active = false;
+			continue;
+		}
+
+		/* Require the overload to persist for pull_back_interval before
+		 * touching a client, so one noisy sample cannot cause a roam. */
+		if (!si->pull_back.active) {
+			si->pull_back.active = true;
+			si->pull_back.next = current_time + config.pull_back_interval;
+			continue;
+		}
+
+		if (current_time < si->pull_back.next)
+			continue;
+
+		si->pull_back.active = false;
+		si->pull_back.last = current_time;
+		ev->si_cur = si;
+		ev->node_cur = &ln->node;
+
+		best = usteer_policy_find_better_candidate(si, ev,
+							   1 << UEV_SELECT_REASON_LOAD);
+		if (!best) {
+			MSG(INFO, "pull-back station " MAC_ADDR_FMT " from %s (use %d%%): no candidate\n",
+			    MAC_ADDR_DATA(si->sta->addr),
+			    usteer_node_name(&ln->node), ln->node.use_pct);
+			continue;
+		}
+
+		MSG(INFO, "pull-back station " MAC_ADDR_FMT " %s (use %d%%) -> %s (use %d%%)\n",
+		    MAC_ADDR_DATA(si->sta->addr),
+		    usteer_node_name(&ln->node), ln->node.use_pct,
+		    usteer_node_name(best->node), best->node->use_pct);
+
+		ev->reason = UEV_REASON_BETTER_CANDIDATE;
+
+		/* Let the client look around before forcing it off */
+		if (current_time - best->seen > config.seen_policy_timeout)
+			usteer_policy_trigger_client_scan(si);
+
+		validity_period = 10000 / usteer_local_node_get_beacon_interval(ln);
+		si->roam_transition_request_validity_end = current_time + 10000;
+		if (si->sta->aggressiveness >= 2) {
+			si->kick_time = current_time + config.roam_kick_delay;
+			si->roam_transition_start = current_time;
+		}
+
+		usteer_ubus_bss_transition_request(si, 0,
+						   si->sta->aggressiveness >= 2,
+						   0, true, validity_period,
+						   best->node);
+	}
 }
 
 static void
@@ -678,6 +916,9 @@ usteer_local_node_roam_check(struct usteer_local_node *ln, struct uevent *ev)
 
 	usteer_update_time();
 	min_signal = usteer_snr_to_signal(&ln->node, min_signal);
+
+	/* Start nudging clients off an over-capacity node */
+	usteer_local_node_pull_back_sweep(ln, ev);
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		if (!usteer_local_node_roam_sm_active(si, min_signal)) {
@@ -750,13 +991,16 @@ usteer_local_node_load_kick(struct usteer_local_node *ln)
 	    !config.load_kick_delay)
 		return;
 
-	if (node->load < config.load_kick_threshold) {
+	int load = node->radio_load ? node->radio_load : node->load;
+	int n_assoc = node->radio_n_assoc ? node->radio_n_assoc : node->n_assoc;
+
+	if (load < config.load_kick_threshold) {
 		if (!ln->load_thr_count)
 			return;
 
 		ln->load_thr_count = 0;
 		ev.type = UEV_LOAD_KICK_RESET;
-		ev.threshold.cur = node->load;
+		ev.threshold.cur = load;
 		ev.threshold.ref = config.load_kick_threshold;
 		goto out;
 	}
@@ -766,15 +1010,15 @@ usteer_local_node_load_kick(struct usteer_local_node *ln)
 			return;
 
 		ev.type = UEV_LOAD_KICK_TRIGGER;
-		ev.threshold.cur = node->load;
+		ev.threshold.cur = load;
 		ev.threshold.ref = config.load_kick_threshold;
 		goto out;
 	}
 
 	ln->load_thr_count = 0;
-	if (node->n_assoc < config.load_kick_min_clients) {
+	if (n_assoc < config.load_kick_min_clients) {
 		ev.type = UEV_LOAD_KICK_MIN_CLIENTS;
-		ev.threshold.cur = node->n_assoc;
+		ev.threshold.cur = n_assoc;
 		ev.threshold.ref = config.load_kick_min_clients;
 		goto out;
 	}
@@ -783,6 +1027,10 @@ usteer_local_node_load_kick(struct usteer_local_node *ln)
 		struct sta_info *tmp;
 
 		if (si->connected != STA_CONNECTED)
+			continue;
+
+		/* A gated station does not get kicked (edge / last resort) */
+		if (usteer_policy_class_gated(si))
 			continue;
 
 		if (is_more_kickable(kick1, si))
@@ -827,6 +1075,12 @@ usteer_local_node_perform_kick(struct usteer_local_node *ln)
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		if (!si->kick_time || si->kick_time > current_time)
 			continue;
+
+		/* Do not force a station off an edge / last-resort node */
+		if (usteer_policy_class_gated(si)) {
+			si->kick_time = 0;
+			continue;
+		}
 
 		usteer_ubus_kick_client(si, KICK_REASON_BSS_TRANSITION);
 	}

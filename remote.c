@@ -310,6 +310,34 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 	usteer_node_set_blob(&node->node.rrm_nr, msg.rrm_nr);
 	usteer_node_set_blob(&node->node.node_info, msg.node_info);
 
+	snprintf(node->node.ap_class, sizeof(node->node.ap_class), "%s",
+		 msg.ap_class ? msg.ap_class : "");
+	node->node.ap_tier = msg.ap_tier;
+	node->node.capacity_weight = msg.capacity_weight;
+	node->node.antenna_gain = msg.antenna_gain;
+	node->node.use_pct = msg.use_pct;
+	node->node.radio_n_assoc = msg.radio_n_assoc ? msg.radio_n_assoc : msg.n_assoc;
+	node->node.radio_load = msg.radio_load ? msg.radio_load : msg.load;
+	snprintf(node->node.radio, sizeof(node->node.radio), "%s",
+		 msg.radio ? msg.radio : msg.name);
+	node->node.role = AP_CLASS_DEFAULT;
+	if (msg.role) {
+		int i;
+
+		for (i = 0; i < __AP_CLASS_MAX; i++)
+			if (!strcmp(usteer_ap_class_role_name(i), msg.role))
+				node->node.role = i;
+	}
+
+	/* Older peers do not send the class fields: derive the load ratio
+	 * from the reported client count so capacity rules keep working */
+	if (!msg.use_pct && node->node.capacity_weight > 0) {
+		int use = DIV_ROUND_UP(node->node.n_assoc * 100,
+				       node->node.capacity_weight);
+
+		node->node.use_pct = use > 100 ? 100 : use;
+	}
+
 	blob_for_each_attr(cur, msg.stations, rem)
 		interface_add_station(node, cur);
 }
@@ -609,6 +637,21 @@ static void usteer_send_node(struct usteer_node *node, struct sta_info *sta)
 		blob_put(&buf, APMSG_NODE_NODE_INFO,
 			 blob_data(node->node_info),
 			 blob_len(node->node_info));
+
+	/* AP class and derived capacity metrics: let peers weight this radio
+	 * the same way it weights itself, and let sniffing collectors plot it */
+	if (node->ap_class[0])
+		blob_put_string(&buf, APMSG_NODE_AP_CLASS, node->ap_class);
+	blob_put_int32(&buf, APMSG_NODE_AP_TIER, node->ap_tier);
+	blob_put_int32(&buf, APMSG_NODE_CAPACITY_WEIGHT, node->capacity_weight);
+	blob_put_int32(&buf, APMSG_NODE_ANTENNA_GAIN, node->antenna_gain);
+	blob_put_string(&buf, APMSG_NODE_ROLE,
+			usteer_ap_class_role_name(node->role));
+	blob_put_int32(&buf, APMSG_NODE_USE_PCT, node->use_pct);
+	if (node->radio[0])
+		blob_put_string(&buf, APMSG_NODE_RADIO, node->radio);
+	blob_put_int32(&buf, APMSG_NODE_RADIO_N_ASSOC, node->radio_n_assoc);
+	blob_put_int32(&buf, APMSG_NODE_RADIO_LOAD, node->radio_load);
 
 	s = blob_nest_start(&buf, APMSG_NODE_STATIONS);
 

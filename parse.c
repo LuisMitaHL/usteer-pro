@@ -66,6 +66,15 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 		[APMSG_NODE_NODE_INFO] = { .type = BLOB_ATTR_NESTED },
 		[APMSG_NODE_CHANNEL] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_OP_CLASS] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_AP_CLASS] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_AP_TIER] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_CAPACITY_WEIGHT] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_ANTENNA_GAIN] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_ROLE] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_USE_PCT] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_RADIO] = { .type = BLOB_ATTR_STRING },
+		[APMSG_NODE_RADIO_N_ASSOC] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_RADIO_LOAD] = { .type = BLOB_ATTR_INT32 },
 	};
 	struct blob_attr *tb[__APMSG_NODE_MAX];
 	struct blob_attr *cur;
@@ -90,6 +99,18 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	msg->noise = get_int32(tb[APMSG_NODE_NOISE]);
 	msg->load = get_int32(tb[APMSG_NODE_LOAD]);
 	msg->max_assoc = get_int32(tb[APMSG_NODE_MAX_ASSOC]);
+	msg->ap_class = tb[APMSG_NODE_AP_CLASS] ?
+		blob_data(tb[APMSG_NODE_AP_CLASS]) : NULL;
+	msg->role = tb[APMSG_NODE_ROLE] ?
+		blob_data(tb[APMSG_NODE_ROLE]) : NULL;
+	msg->ap_tier = get_int32(tb[APMSG_NODE_AP_TIER]);
+	msg->capacity_weight = get_int32(tb[APMSG_NODE_CAPACITY_WEIGHT]);
+	msg->antenna_gain = get_int32(tb[APMSG_NODE_ANTENNA_GAIN]);
+	msg->use_pct = get_int32(tb[APMSG_NODE_USE_PCT]);
+	msg->radio = tb[APMSG_NODE_RADIO] ?
+		blob_data(tb[APMSG_NODE_RADIO]) : NULL;
+	msg->radio_n_assoc = get_int32(tb[APMSG_NODE_RADIO_N_ASSOC]);
+	msg->radio_load = get_int32(tb[APMSG_NODE_RADIO_LOAD]);
 	msg->rrm_nr = NULL;
 
 	if (tb[APMSG_NODE_CHANNEL] && tb[APMSG_NODE_OP_CLASS]) {

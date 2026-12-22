@@ -195,7 +195,18 @@ struct cfg_item {
 	_cfg(ARRAY_CB, interfaces), \
 	_cfg(STRING_CB, node_up_script), \
 	_cfg(ARRAY_CB, event_log_types), \
-	_cfg(ARRAY_CB, ssid_list)
+	_cfg(ARRAY_CB, ssid_list), \
+	_cfg(U32, ap_class_weighting), \
+	_cfg(BOOL, ap_class_band_gating), \
+	_cfg(U32, capacity_hysteresis), \
+	_cfg(U32, capacity_max_signal_loss), \
+	_cfg(I32, coverage_floor), \
+	_cfg(I32, edge_signal_offset), \
+	_cfg(I32, last_resort_signal_diff), \
+	_cfg(U32, last_resort_release), \
+	_cfg(U32, pull_back_interval), \
+	_cfg(ARRAY_CB, ap_classes), \
+	_cfg(ARRAY_CB, ap_class_radios)
 
 enum cfg_items {
 #define _cfg(_type, _name) CFG_##_name
@@ -310,6 +321,10 @@ void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
 	blobmsg_add_u32(buf, "noise", node->noise);
 	blobmsg_add_u32(buf, "load", node->load);
 	blobmsg_add_u32(buf, "max_assoc", node->max_assoc);
+	blobmsg_add_string(buf, "radio",
+			   node->radio[0] ? node->radio : usteer_node_name(node));
+	blobmsg_add_u32(buf, "radio_n_assoc", node->radio_n_assoc);
+	blobmsg_add_u32(buf, "radio_load", node->radio_load);
 
 	roam_events = blobmsg_open_table(buf, "roam_events");
 	blobmsg_add_u32(buf, "source", node->roam_events.source);
@@ -324,6 +339,16 @@ void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
 		blobmsg_add_field(buf, BLOBMSG_TYPE_TABLE, "node_info",
 				  blob_data(node->node_info),
 				  blob_len(node->node_info));
+
+	/* AP class + derived capacity metrics, so the LuCI app and the
+	 * telemetry collector can read them straight off local_info */
+	if (node->ap_class[0])
+		blobmsg_add_string(buf, "ap_class", node->ap_class);
+	blobmsg_add_u32(buf, "ap_tier", node->ap_tier);
+	blobmsg_add_u32(buf, "capacity_weight", node->capacity_weight);
+	blobmsg_add_u32(buf, "antenna_gain", node->antenna_gain);
+	blobmsg_add_string(buf, "role", usteer_ap_class_role_name(node->role));
+	blobmsg_add_u32(buf, "use_pct", node->use_pct);
 
 	blobmsg_close_table(buf, c);
 }
@@ -352,6 +377,103 @@ usteer_ubus_local_info(struct ubus_context *ctx, struct ubus_object *obj,
 
 	for_each_local_node(node)
 		usteer_dump_node(&b, node);
+
+	ubus_send_reply(ctx, req, b.head);
+
+	return 0;
+}
+
+static const struct blobmsg_policy get_client_info_policy[] = {
+	{ "addr", BLOBMSG_TYPE_STRING },
+};
+
+/* Helpers for external collectors: node selection by BSS name or BSSID so a
+ * consumer never has to know our internal node naming. */
+static int
+usteer_ubus_get_node(struct ubus_context *ctx, struct ubus_object *obj,
+		     struct ubus_request_data *req, const char *method,
+		     struct blob_attr *msg)
+{
+	struct blob_attr *tb[1];
+	struct usteer_node *node = NULL;
+	struct sta_info *si;
+
+	if (msg)
+		blobmsg_parse(get_client_info_policy, 1, tb, blob_data(msg),
+			      blob_len(msg));
+
+	if (tb[0]) {
+		const char *name = blobmsg_get_string(tb[0]);
+
+		node = usteer_local_node_find(name) ?
+			&usteer_local_node_find(name)->node : NULL;
+		if (!node) {
+			struct usteer_remote_node *rn;
+
+			for_each_remote_node(rn) {
+				if (strcmp(rn->node.avl.key, name))
+					continue;
+				node = &rn->node;
+				break;
+			}
+		}
+	}
+
+	if (!node) {
+		blob_buf_init(&b, 0);
+		blobmsg_add_string(&b, "error", "node not found");
+		ubus_send_reply(ctx, req, b.head);
+		return UBUS_STATUS_NOT_FOUND;
+	}
+
+	blob_buf_init(&b, 0);
+	usteer_dump_node(&b, node);
+	list_for_each_entry(si, &node->sta_info, node_list) {
+		void *c = blobmsg_open_table(&b, ether_ntoa((void *)si->sta->addr));
+
+		blobmsg_add_u8(&b, "connected", si->connected == STA_CONNECTED);
+		blobmsg_add_u32(&b, "signal", si->signal);
+		blobmsg_add_u32(&b, "connected_since", (uint32_t)si->connected_since);
+		blobmsg_add_u32(&b, "seen", (uint32_t)si->seen);
+		blobmsg_close_table(&b, c);
+	}
+
+	ubus_send_reply(ctx, req, b.head);
+
+	return 0;
+}
+
+static int
+usteer_ubus_class_by_bssid(struct ubus_context *ctx, struct ubus_object *obj,
+			   struct ubus_request_data *req, const char *method,
+			   struct blob_attr *msg)
+{
+	struct blob_attr *tb[1];
+	struct usteer_node *node;
+
+	blobmsg_parse(get_client_info_policy, 1, tb, blob_data(msg), blob_len(msg));
+	if (!tb[0])
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	node = usteer_node_by_bssid((uint8_t *)ether_aton(
+		blobmsg_get_string(tb[0])));
+	if (!node)
+		return UBUS_STATUS_NOT_FOUND;
+
+	blob_buf_init(&b, 0);
+	blobmsg_add_string(&b, "node", node->avl.key);
+	blobmsg_add_string(&b, "ssid", node->ssid);
+	blobmsg_add_u32(&b, "freq", node->freq);
+	blobmsg_add_u32(&b, "n_assoc", node->n_assoc);
+	blobmsg_add_u32(&b, "radio_n_assoc", node->radio_n_assoc);
+	blobmsg_add_string(&b, "radio",
+			   node->radio[0] ? node->radio : usteer_node_name(node));
+	blobmsg_add_u32(&b, "use_pct", node->use_pct);
+	blobmsg_add_u32(&b, "capacity_weight", node->capacity_weight);
+	blobmsg_add_u32(&b, "ap_tier", node->ap_tier);
+	blobmsg_add_string(&b, "role", usteer_ap_class_role_name(node->role));
+	if (node->ap_class[0])
+		blobmsg_add_string(&b, "ap_class", node->ap_class);
 
 	ubus_send_reply(ctx, req, b.head);
 
@@ -582,6 +704,38 @@ usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 		usteer_update_kvlist_data(&ln->node_info, val, delete);
 		usteer_update_kvlist_blob(&ln->node.node_info, &ln->node_info);
 
+		/* Legacy per-BSS ap_class payload: apply it to the whole radio
+		 * (the radio is the unit sharing airtime/capacity) and refresh
+		 * the derived tier / capacity values right away. */
+		if (delete) {
+			struct blob_attr *cur;
+			int rem;
+
+			blobmsg_for_each_attr(cur, val, rem) {
+				if (strcmp(blobmsg_get_string(cur), "ap_class"))
+					continue;
+
+				ln->node.ap_class[0] = '\0';
+				break;
+			}
+		} else {
+			struct blob_attr *cur;
+			int rem;
+
+			ln->node.ap_class[0] = '\0';
+			blobmsg_for_each_attr(cur, val, rem) {
+				const char *key = blobmsg_name(cur);
+
+				if (strcmp(key, "ap_class"))
+					continue;
+
+				snprintf(ln->node.ap_class,
+					 sizeof(ln->node.ap_class), "%s",
+					 blobmsg_get_string(cur));
+			}
+		}
+		usteer_policy_node_class_update(&ln->node);
+
 		return 0;
 	}
 
@@ -593,6 +747,9 @@ usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 
 static const struct ubus_method usteer_methods[] = {
 	UBUS_METHOD_NOARG("local_info", usteer_ubus_local_info),
+	UBUS_METHOD("get_node", usteer_ubus_get_node, get_client_info_policy),
+	UBUS_METHOD("class_by_bssid", usteer_ubus_class_by_bssid,
+		    get_client_info_policy),
 	UBUS_METHOD_NOARG("remote_hosts", usteer_ubus_remote_hosts),
 	UBUS_METHOD_NOARG("remote_info", usteer_ubus_remote_info),
 	UBUS_METHOD_NOARG("connected_clients", usteer_ubus_get_connected_clients),

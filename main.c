@@ -139,6 +139,18 @@ void usteer_init_defaults(void)
 
 	config.link_measurement_interval = 30 * 1000;
 
+	/* AP class (heterogeneous venue) defaults: all neutral, i.e. the
+	 * upstream policy applies until a class is configured */
+	config.ap_class_weighting = 0;
+	config.ap_class_band_gating = false;
+	config.capacity_hysteresis = 15;
+	config.capacity_max_signal_loss = 0;
+	config.coverage_floor = 0;
+	config.edge_signal_offset = 0;
+	config.last_resort_signal_diff = 0;
+	config.last_resort_release = 0;
+	config.pull_back_interval = 30000;
+
 	config.probe_steering = 0;
 
 	config.roam_kick_delay = 10 * 1000;

@@ -52,6 +52,52 @@ uci_option_to_json_string() {
 	[ -n "$val" ] && json_add_string $option "$val"
 }
 
+uci_option_to_json_ap_classes() {
+	json_add_array ap_classes
+	config_foreach _add_ap_class_json ap_classes
+	json_close_array
+}
+
+uci_option_to_json_ap_class_radios() {
+	json_add_array ap_class_radios
+	config_foreach _add_ap_class_radio_json ap_class_radio
+	json_close_array
+}
+
+# Serialize each `config ap_class_radio` section as one JSON object.
+# The radio is the unit sharing airtime, so one class applies to all BSS on it.
+_add_ap_class_radio_json() {
+	local section="$1"
+	local radio class
+
+	config_get radio "$section" radio
+	config_get class "$section" ap_class
+	[ -n "$radio" ] && [ -n "$class" ] || return
+
+	json_add_object ""
+	json_add_string radio "$radio"
+	json_add_string ap_class "$class"
+	json_close_object
+}
+
+# Serialize each `config ap_classes` section as one JSON object in the array.
+# Keep the option list in sync with ap_class_policy in local_node.c.
+_add_ap_class_json() {
+	local section="$1"
+	local opt val
+
+	json_add_object ""
+	for opt in name tier capacity_weight role signal_offset; do
+		config_get val "$section" "$opt"
+		[ -n "$val" ] || continue
+		case "$val" in
+			''|*[!0-9-]*) json_add_string "$opt" "$val" ;;
+			*) json_add_int "$opt" "$val" ;;
+		esac
+	done
+	json_close_object
+}
+
 uci_option_to_json() {
 	local cfg="$1"
 	local option="$2"
@@ -74,6 +120,7 @@ uci_usteer() {
 	uci_option_to_json_string_array "$cfg" ssid_list
 	uci_option_to_json_string_array "$cfg" aggressiveness_mac_list
 	uci_option_to_json_string_array "$cfg" event_log_types
+	uci_option_to_json_bool "$cfg" ap_class_band_gating
 
 	for opt in \
 		debug_level \
@@ -89,9 +136,33 @@ uci_usteer() {
 		link_measurement_interval \
 		band_steering_interval band_steering_min_snr band_steering_signal_threshold \
 		load_kick_threshold load_kick_delay load_kick_min_clients \
-		load_kick_reason_code
+		load_kick_reason_code \
+		ap_class_weighting capacity_hysteresis capacity_max_signal_loss \
+		coverage_floor edge_signal_offset \
+		last_resort_signal_diff last_resort_release pull_back_interval
 	do
 		uci_option_to_json "$cfg" "$opt"
+	done
+}
+
+
+# Legacy compatibility: tag BSS(s) from an old `config ap_class_node`
+# section. The daemon now applies this class to the whole radio, but new
+# configs should use `config ap_class_radio` (option radio = e.g. phy0).
+set_ap_class() {
+	local section node class
+
+	for section in $(config_foreach _section_name ap_class_node); do
+		config_get node "$section" node
+		config_get class "$section" ap_class
+		[ -n "$node" ] && [ -n "$class" ] || continue
+
+		json_init
+		json_add_string node "$node"
+		json_add_object data
+		json_add_string ap_class "$class"
+		json_close_object
+		ubus call usteer set_node_data "$(json_dump)"
 	done
 }
 
@@ -105,6 +176,10 @@ set_host_info() {
 	json_add_string hostname "$hostname"
 	json_close_object
 	ubus call usteer set_node_data "$(json_dump)"
+}
+
+_section_name() {
+	echo "$1"
 }
 
 load_config() {
@@ -122,8 +197,12 @@ load_config() {
 	config_load usteer
 	config_foreach uci_usteer usteer
 
+	uci_option_to_json_ap_classes
+	uci_option_to_json_ap_class_radios
+
 	ubus call usteer set_config "$(json_dump)"
 	set_host_info
+	set_ap_class
 }
 
 reload_service() {
