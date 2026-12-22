@@ -159,6 +159,91 @@ static void nl80211_update_node(struct uloop_timeout *t)
 	nl80211_get_survey(&ln->node, ln, nl80211_update_node_result);
 }
 
+static int nl80211_ht_streams(const struct nlattr *attr)
+{
+	const uint8_t *mcs = nla_data(attr);
+	int len = nla_len(attr);
+	int i, last = -1;
+
+	if (len > 10)
+		len = 10;
+
+	for (i = 0; i < len * 8; i++)
+		if (mcs[i / 8] & (1 << (i % 8)))
+			last = i;
+
+	if (last < 0)
+		return 0;
+
+	last = last / 8 + 1;
+	return last > 4 ? 4 : last;
+}
+
+static int nl80211_vht_streams(const struct nlattr *attr)
+{
+	const uint8_t *mcs = nla_data(attr);
+	int len = nla_len(attr);
+	int i, last = 0;
+	uint16_t map;
+
+	if (len < 2)
+		return 0;
+
+	map = mcs[0] | (mcs[1] << 8);
+	for (i = 0; i < 8; i++)
+		if (((map >> (i * 2)) & 3) != 3)
+			last = i + 1;
+
+	return last > 4 ? 4 : last;
+}
+
+/* Best-effort spatial stream count. HT MCS 0-15 on an AX radio still tells
+ * us the radio is 2x2 even when HE MCS data is not parsed here. */
+static int nl80211_get_max_streams(unsigned int wiphy)
+{
+	struct nlattr *tb[NL80211_ATTR_MAX + 1];
+	struct nlattr *tb_band[NL80211_BAND_ATTR_MAX + 1];
+	struct nlattr *nl_band;
+	struct genlmsghdr *gnlh;
+	struct nl_msg *msg;
+	int rem, streams = 0, val;
+
+	msg = unl_genl_msg(&unl, NL80211_CMD_GET_WIPHY, false);
+	NLA_PUT_U32(msg, NL80211_ATTR_WIPHY, wiphy);
+	unl_genl_request_single(&unl, msg, &msg);
+	if (!msg)
+		return 0;
+
+	gnlh = nlmsg_data(nlmsg_hdr(msg));
+	nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0),
+		  genlmsg_attrlen(gnlh, 0), NULL);
+
+	if (tb[NL80211_ATTR_WIPHY_BANDS]) {
+		nla_for_each_nested(nl_band, tb[NL80211_ATTR_WIPHY_BANDS], rem) {
+			nla_parse(tb_band, NL80211_BAND_ATTR_MAX,
+				  nla_data(nl_band), nla_len(nl_band), NULL);
+
+			if (tb_band[NL80211_BAND_ATTR_HT_MCS_SET]) {
+				val = nl80211_ht_streams(tb_band[NL80211_BAND_ATTR_HT_MCS_SET]);
+				if (val > streams)
+					streams = val;
+			}
+			if (tb_band[NL80211_BAND_ATTR_VHT_MCS_SET]) {
+				val = nl80211_vht_streams(tb_band[NL80211_BAND_ATTR_VHT_MCS_SET]);
+				if (val > streams)
+					streams = val;
+			}
+		}
+	}
+
+	nlmsg_free(msg);
+	return streams;
+
+nla_put_failure:
+	nlmsg_free(msg);
+	return 0;
+}
+
 static void nl80211_init_node(struct usteer_node *node)
 {
 	struct usteer_local_node *ln = container_of(node, struct usteer_local_node, node);
@@ -220,6 +305,8 @@ static void nl80211_init_node(struct usteer_node *node)
 	MSG(INFO, "Found nl80211 phy on wdev %s, ssid=%s\n", usteer_node_name(node), node->ssid);
 	ln->load_ewma = -1;
 	ln->nl80211.present = true;
+	node->radio_streams = nl80211_get_max_streams(ln->wiphy);
+	usteer_policy_node_class_update(node);
 	ln->nl80211.update.cb = nl80211_update_node;
 	nl80211_update_node(&ln->nl80211.update);
 

@@ -307,6 +307,37 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+static const char *
+usteer_node_value_source(bool is_auto, bool is_configured)
+{
+	if (is_auto)
+		return "auto";
+
+	return is_configured ? "manual" : "default";
+}
+
+static void
+usteer_dump_node_class_meta(struct blob_buf *buf, struct usteer_node *node)
+{
+	blobmsg_add_string(buf, "ap_tier_source",
+			   usteer_node_value_source(node->ap_tier_auto,
+						    node->ap_tier_configured));
+	blobmsg_add_string(buf, "capacity_weight_source",
+			   usteer_node_value_source(node->capacity_weight_auto,
+						    node->capacity_weight_configured));
+	blobmsg_add_string(buf, "role_source",
+			   usteer_node_value_source(node->role_auto,
+						    node->role_configured));
+	blobmsg_add_u8(buf, "radio_caps_valid", node->radio_caps_valid);
+	if (node->radio_hwmode[0])
+		blobmsg_add_string(buf, "radio_hwmode", node->radio_hwmode);
+	if (node->radio_htmode[0])
+		blobmsg_add_string(buf, "radio_htmode", node->radio_htmode);
+	blobmsg_add_u32(buf, "radio_generation", node->radio_generation);
+	blobmsg_add_u32(buf, "radio_width", node->radio_width);
+	blobmsg_add_u32(buf, "radio_streams", node->radio_streams);
+}
+
 void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
 {
 	void *c, *roam_events;
@@ -349,6 +380,7 @@ void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
 	blobmsg_add_u32(buf, "antenna_gain", node->antenna_gain);
 	blobmsg_add_string(buf, "role", usteer_ap_class_role_name(node->role));
 	blobmsg_add_u32(buf, "use_pct", node->use_pct);
+	usteer_dump_node_class_meta(buf, node);
 
 	blobmsg_close_table(buf, c);
 }
@@ -474,6 +506,7 @@ usteer_ubus_class_by_bssid(struct ubus_context *ctx, struct ubus_object *obj,
 	blobmsg_add_string(&b, "role", usteer_ap_class_role_name(node->role));
 	if (node->ap_class[0])
 		blobmsg_add_string(&b, "ap_class", node->ap_class);
+	usteer_dump_node_class_meta(&b, node);
 
 	ubus_send_reply(ctx, req, b.head);
 

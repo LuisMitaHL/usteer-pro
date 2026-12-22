@@ -24,6 +24,7 @@
 #include <netinet/ether.h>
 #endif
 #include <net/if.h>
+#include <ctype.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -37,6 +38,7 @@ static struct blob_buf b;
 static char *node_up_script;
 
 static const char *usteer_ap_class_radio_lookup(const char *radio);
+static const char *usteer_node_radio(const struct usteer_node *node);
 
 static void
 usteer_local_node_state_reset(struct usteer_local_node *ln)
@@ -1058,21 +1060,15 @@ void config_get_aggressiveness_mac_list(struct blob_buf *buf)
 		blobmsg_add_blob(buf, config.aggressiveness_mac_list);
 }
 
-enum ap_class_option {
-	AP_CLASS_OPT_NAME,
-	AP_CLASS_OPT_TIER,
-	AP_CLASS_OPT_CAPACITY_WEIGHT,
-	AP_CLASS_OPT_ROLE,
-	AP_CLASS_OPT_SIGNAL_OFFSET,
-	__AP_CLASS_OPT_MAX,
-};
+struct usteer_ap_class_def {
+	int tier;
+	int capacity_weight;
+	int antenna_gain;
+	enum usteer_ap_class role;
 
-static const struct blobmsg_policy ap_class_policy[__AP_CLASS_OPT_MAX] = {
-	[AP_CLASS_OPT_NAME] = { .name = "name", .type = BLOBMSG_TYPE_STRING },
-	[AP_CLASS_OPT_TIER] = { .name = "tier", .type = BLOBMSG_TYPE_INT32 },
-	[AP_CLASS_OPT_CAPACITY_WEIGHT] = { .name = "capacity_weight", .type = BLOBMSG_TYPE_INT32 },
-	[AP_CLASS_OPT_ROLE] = { .name = "role", .type = BLOBMSG_TYPE_STRING },
-	[AP_CLASS_OPT_SIGNAL_OFFSET] = { .name = "signal_offset", .type = BLOBMSG_TYPE_INT32 },
+	bool tier_auto, tier_set;
+	bool capacity_weight_auto, capacity_weight_set;
+	bool role_auto, role_set;
 };
 
 static const char * const ap_class_roles[__AP_CLASS_MAX] = {
@@ -1096,7 +1092,7 @@ usteer_ap_class_role_parse(struct blob_attr *attr)
 	const char *name;
 	int i;
 
-	if (!attr)
+	if (!attr || blobmsg_type(attr) != BLOBMSG_TYPE_STRING)
 		return AP_CLASS_DEFAULT;
 
 	name = blobmsg_get_string(attr);
@@ -1108,29 +1104,274 @@ usteer_ap_class_role_parse(struct blob_attr *attr)
 }
 
 static struct blob_attr *
+usteer_ap_class_attr(struct blob_attr *msg, const char *name)
+{
+	struct blob_attr *cur;
+	int rem;
+
+	if (!msg)
+		return NULL;
+
+	blobmsg_for_each_attr(cur, msg, rem)
+		if (!strcmp(blobmsg_name(cur), name))
+			return cur;
+
+	return NULL;
+}
+
+static bool
+usteer_ap_class_attr_is_auto(struct blob_attr *attr)
+{
+	return attr && blobmsg_type(attr) == BLOBMSG_TYPE_STRING &&
+	       !strcmp(blobmsg_get_string(attr), "auto");
+}
+
+static void
+usteer_ap_class_parse_int(struct blob_attr *attr, int fallback, int *value,
+			  bool *is_auto, bool *is_set)
+{
+	*value = fallback;
+	*is_auto = false;
+	*is_set = false;
+
+	if (!attr)
+		return;
+
+	if (usteer_ap_class_attr_is_auto(attr)) {
+		*is_auto = true;
+		*is_set = true;
+		return;
+	}
+
+	if (blobmsg_type(attr) == BLOBMSG_TYPE_INT32) {
+		*value = (int)blobmsg_get_u32(attr);
+		*is_set = true;
+		return;
+	}
+
+	/* UCI may still hand us a numeric string; accept it, but do not
+	 * silently turn a typo into zero. */
+	if (blobmsg_type(attr) == BLOBMSG_TYPE_STRING) {
+		const char *str = blobmsg_get_string(attr);
+		char *end;
+		long val = strtol(str, &end, 10);
+
+		if (end != str && !*end) {
+			*value = (int)val;
+			*is_set = true;
+		}
+	}
+}
+
+static void
+usteer_ap_class_parse_def(struct blob_attr *cdef, struct usteer_ap_class_def *def)
+{
+	struct blob_attr *role;
+	bool unused_auto, unused_set;
+
+	memset(def, 0, sizeof(*def));
+	def->role = AP_CLASS_DEFAULT;
+
+	if (!cdef)
+		return;
+
+	usteer_ap_class_parse_int(usteer_ap_class_attr(cdef, "tier"), 0,
+				  &def->tier, &def->tier_auto, &def->tier_set);
+	usteer_ap_class_parse_int(usteer_ap_class_attr(cdef, "capacity_weight"), 0,
+				  &def->capacity_weight,
+				  &def->capacity_weight_auto,
+				  &def->capacity_weight_set);
+	usteer_ap_class_parse_int(usteer_ap_class_attr(cdef, "signal_offset"), 0,
+				  &def->antenna_gain, &unused_auto, &unused_set);
+
+	role = usteer_ap_class_attr(cdef, "role");
+	if (!role || blobmsg_type(role) != BLOBMSG_TYPE_STRING)
+		return;
+
+	def->role_set = true;
+	if (usteer_ap_class_attr_is_auto(role)) {
+		def->role_auto = true;
+		return;
+	}
+
+	def->role = usteer_ap_class_role_parse(role);
+}
+
+static struct blob_attr *
 usteer_ap_class_lookup(const char *name)
 {
 	struct blob_attr *cur;
 	int rem;
-	const char *val;
 
 	if (!config.ap_classes || !name || !name[0])
 		return NULL;
 
 	blobmsg_for_each_attr(cur, config.ap_classes, rem) {
-		struct blob_attr *tb[__AP_CLASS_OPT_MAX];
+		struct blob_attr *n = usteer_ap_class_attr(cur, "name");
 
-		blobmsg_parse(ap_class_policy, __AP_CLASS_OPT_MAX, tb,
-			      blobmsg_data(cur), blobmsg_data_len(cur));
-		if (!tb[AP_CLASS_OPT_NAME])
+		if (!n || blobmsg_type(n) != BLOBMSG_TYPE_STRING)
 			continue;
 
-		val = blobmsg_get_string(tb[AP_CLASS_OPT_NAME]);
-		if (!strcmp(val, name))
+		if (!strcmp(blobmsg_get_string(n), name))
 			return cur;
 	}
 
 	return NULL;
+}
+
+static int
+usteer_radio_generation_from_mode(const char *hwmode, const char *htmode)
+{
+	char hw[16] = {};
+	char ht[24] = {};
+	size_t i;
+
+	snprintf(hw, sizeof(hw), "%s", hwmode ? hwmode : "");
+	snprintf(ht, sizeof(ht), "%s", htmode ? htmode : "");
+	for (i = 0; hw[i]; i++)
+		hw[i] = tolower(hw[i]);
+	for (i = 0; ht[i]; i++)
+		ht[i] = tolower(ht[i]);
+
+	if (strstr(ht, "eht") || strstr(hw, "11be"))
+		return 7;
+	if (strstr(ht, "he") || strstr(hw, "11ax"))
+		return 6;
+	if (strstr(ht, "vht") || strstr(hw, "11ac"))
+		return 5;
+	if (strstr(ht, "ht") || strstr(hw, "11n"))
+		return 4;
+
+	return 0;
+}
+
+static int
+usteer_radio_width_from_htmode(const char *htmode)
+{
+	static const int widths[] = { 320, 160, 80, 40, 20 };
+	static const char * const needles[] = { "320", "160", "80", "40", "20" };
+	char ht[24] = {};
+	int i;
+
+	if (!htmode || !htmode[0])
+		return 0;
+
+	snprintf(ht, sizeof(ht), "%s", htmode);
+	for (i = 0; ht[i]; i++)
+		ht[i] = tolower(ht[i]);
+
+	if (strstr(ht, "noht"))
+		return 20;
+
+	/* Longest first, so 320 is not mistaken for 20 and 160 not for 40. */
+	for (i = 0; i < (int)ARRAY_SIZE(widths); i++)
+		if (strstr(ht, needles[i]))
+			return widths[i];
+
+	return 0;
+}
+
+static int
+usteer_auto_capacity_weight(bool caps_valid, int generation, int width,
+			    int streams, int freq)
+{
+	/* Auto capacity is a relative estimate, not a calibrated throughput
+	 * number: tier base * channel width * spatial streams, with 2.4 GHz
+	 * discounted for airtime. Values are in tenths to avoid losing the
+	 * difference between common 1x1/2x2 radios before rounding. */
+	static const int base_tenths[] = { 10, 10, 10, 10, 50, 65, 110, 160 };
+	static const int width_q[] = { 4, 4, 6, 9, 12, 16 };
+	static const int streams_tenths[] = { 10, 10, 16, 22, 28 };
+	int base, wq, st, val;
+
+	if (!caps_valid)
+		return 0;
+
+	base = (generation >= 4 && generation <= 7) ? base_tenths[generation] : 10;
+
+	switch (width) {
+	case 40:
+		wq = width_q[2];
+		break;
+	case 80:
+		wq = width_q[3];
+		break;
+	case 160:
+		wq = width_q[4];
+		break;
+	case 320:
+		wq = width_q[5];
+		break;
+	default:
+		wq = width_q[1];
+		break;
+	}
+
+	if (streams < 1 || streams > 4)
+		streams = 1;
+	st = streams_tenths[streams];
+
+	val = base * wq * st / 40;	/* result in tenths */
+
+	if (freq > 0 && freq < 3000)
+		val = (val * 6 + 5) / 10;
+
+	val = (val + 5) / 10;		/* tenths -> rounded integer */
+	if (val < 1)
+		val = 1;
+	if (val > 100)
+		val = 100;
+
+	return val;
+}
+
+static enum usteer_ap_class
+usteer_auto_role(bool caps_valid, int freq, int generation)
+{
+	if (!caps_valid)
+		return AP_CLASS_DEFAULT;
+
+	/* Legacy 2.4 GHz is the last resort, but a modern 2.4 GHz radio is
+	 * still useful and must stay a normal target. */
+	if (freq > 0 && freq < 3000 && generation <= 4)
+		return AP_CLASS_LAST_RESORT;
+
+	return AP_CLASS_DEFAULT;
+}
+
+static void
+usteer_radio_caps_select(struct usteer_node *node,
+			 char *hwmode, size_t hwmode_len,
+			 char *htmode, size_t htmode_len,
+			 bool *caps_valid, int *streams)
+{
+	struct usteer_node *n;
+	const char *radio = usteer_node_radio(node);
+
+	*hwmode = '\0';
+	*htmode = '\0';
+	*caps_valid = false;
+	*streams = 0;
+
+	if (node->radio_caps_valid) {
+		snprintf(hwmode, hwmode_len, "%s", node->radio_hwmode);
+		snprintf(htmode, htmode_len, "%s", node->radio_htmode);
+		*caps_valid = true;
+	}
+	*streams = node->radio_streams;
+
+	/* BSS siblings may have resolved their netifd/nl80211 data first. */
+	avl_for_each_element(&local_nodes, n, avl) {
+		if (strcmp(usteer_node_radio(n), radio))
+			continue;
+		if (!*caps_valid && n->radio_caps_valid) {
+			snprintf(hwmode, hwmode_len, "%s", n->radio_hwmode);
+			snprintf(htmode, htmode_len, "%s", n->radio_htmode);
+			*caps_valid = true;
+		}
+		if (n->radio_streams > *streams)
+			*streams = n->radio_streams;
+	}
 }
 
 static const char *
@@ -1144,12 +1385,15 @@ usteer_node_radio(const struct usteer_node *node)
 
 void usteer_policy_node_class_update(struct usteer_node *node)
 {
-	struct blob_attr *tb[__AP_CLASS_OPT_MAX];
+	struct usteer_ap_class_def def;
 	struct blob_attr *cdef;
 	struct usteer_node *n;
 	const char *radio = usteer_node_radio(node);
 	const char *ap_class = node->ap_class;
+	char hwmode[16], htmode[24];
+	bool caps_valid;
 	int total_assoc = 0, total_max_assoc = 0, radio_load = 0;
+	int generation, width, streams;
 	int ap_tier, capacity_weight, antenna_gain;
 	enum usteer_ap_class role;
 	int use = 0;
@@ -1167,19 +1411,24 @@ void usteer_policy_node_class_update(struct usteer_node *node)
 			radio_load = n->load;
 	}
 
-	cdef = usteer_ap_class_lookup(ap_class);
-	if (cdef)
-		blobmsg_parse(ap_class_policy, __AP_CLASS_OPT_MAX, tb,
-			      blobmsg_data(cdef), blobmsg_data_len(cdef));
-	else
-		memset(tb, 0, sizeof(tb));
+	usteer_radio_caps_select(node, hwmode, sizeof(hwmode),
+				 htmode, sizeof(htmode), &caps_valid, &streams);
+	generation = caps_valid ?
+		usteer_radio_generation_from_mode(hwmode, htmode) : 0;
+	width = caps_valid ? usteer_radio_width_from_htmode(htmode) : 0;
 
-	ap_tier = tb[AP_CLASS_OPT_TIER] ? blobmsg_get_u32(tb[AP_CLASS_OPT_TIER]) : 0;
-	capacity_weight = tb[AP_CLASS_OPT_CAPACITY_WEIGHT] ?
-		blobmsg_get_u32(tb[AP_CLASS_OPT_CAPACITY_WEIGHT]) : 0;
-	antenna_gain = tb[AP_CLASS_OPT_SIGNAL_OFFSET] ?
-		(int)blobmsg_get_u32(tb[AP_CLASS_OPT_SIGNAL_OFFSET]) : 0;
-	role = usteer_ap_class_role_parse(tb[AP_CLASS_OPT_ROLE]);
+	cdef = usteer_ap_class_lookup(ap_class);
+	usteer_ap_class_parse_def(cdef, &def);
+
+	ap_tier = def.tier_auto ? generation : def.tier;
+	capacity_weight = def.capacity_weight_auto ?
+		usteer_auto_capacity_weight(caps_valid, generation, width,
+					    streams, node->freq) :
+		def.capacity_weight;
+	antenna_gain = def.antenna_gain;
+	role = def.role_auto ?
+		usteer_auto_role(caps_valid, node->freq, generation) :
+		def.role;
 
 	if (capacity_weight > 0)
 		use = DIV_ROUND_UP(total_assoc * 100, capacity_weight);
@@ -1199,10 +1448,24 @@ void usteer_policy_node_class_update(struct usteer_node *node)
 
 		snprintf(n->ap_class, sizeof(n->ap_class), "%s",
 			 ap_class ? ap_class : "");
+		snprintf(n->radio_hwmode, sizeof(n->radio_hwmode), "%s", hwmode);
+		snprintf(n->radio_htmode, sizeof(n->radio_htmode), "%s", htmode);
+		n->radio_generation = generation;
+		n->radio_width = width;
+		n->radio_streams = streams;
+		n->radio_caps_valid = caps_valid;
+
 		n->ap_tier = ap_tier;
 		n->capacity_weight = capacity_weight;
 		n->antenna_gain = antenna_gain;
 		n->role = role;
+		n->ap_tier_auto = def.tier_auto;
+		n->ap_tier_configured = def.tier_set;
+		n->capacity_weight_auto = def.capacity_weight_auto;
+		n->capacity_weight_configured = def.capacity_weight_set;
+		n->role_auto = def.role_auto;
+		n->role_configured = def.role_set;
+
 		n->radio_n_assoc = total_assoc;
 		n->radio_load = radio_load;
 		n->radio_stats_valid = true;

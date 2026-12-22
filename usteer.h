@@ -130,12 +130,23 @@ struct usteer_node {
 	int radio_load;
 	bool radio_stats_valid;
 
+	/* active radio capabilities, used to resolve AP class "auto" values */
+	char radio_hwmode[16];
+	char radio_htmode[24];
+	int radio_generation;
+	int radio_width;
+	int radio_streams;
+	bool radio_caps_valid;
+
 	/* configured AP class (capacity tier / role), see uci "ap_class" */
 	char ap_class[64];
 	int ap_tier;
 	int capacity_weight;
 	int antenna_gain;
 	enum usteer_ap_class role;
+	bool ap_tier_auto, ap_tier_configured;
+	bool capacity_weight_auto, capacity_weight_configured;
+	bool role_auto, role_configured;
 
 	/* derived from capacity_weight + load, refreshed on every node update */
 	int use_pct;

@@ -17,10 +17,49 @@
  *   Copyright (C) 2020 John Crispin <john@phrozen.org> 
  */
 
+#include <stdio.h>
+
 #include "usteer.h"
 #include "node.h"
 
 static struct blob_buf b;
+
+static void
+netifd_parse_radio_config(struct usteer_local_node *ln, struct blob_attr *msg)
+{
+	enum {
+		N_CFG_HWMODE,
+		N_CFG_HTMODE,
+		__N_CFG_MAX
+	};
+	static const struct blobmsg_policy policy[__N_CFG_MAX] = {
+		[N_CFG_HWMODE] = { .name = "hwmode", .type = BLOBMSG_TYPE_STRING },
+		[N_CFG_HTMODE] = { .name = "htmode", .type = BLOBMSG_TYPE_STRING },
+	};
+	struct blob_attr *tb[__N_CFG_MAX];
+	bool valid = false;
+
+	if (!msg || blobmsg_type(msg) != BLOBMSG_TYPE_TABLE)
+		return;
+
+	blobmsg_parse(policy, __N_CFG_MAX, tb, blobmsg_data(msg), blobmsg_data_len(msg));
+
+	if (tb[N_CFG_HWMODE]) {
+		snprintf(ln->node.radio_hwmode, sizeof(ln->node.radio_hwmode), "%s",
+			 blobmsg_get_string(tb[N_CFG_HWMODE]));
+		valid = true;
+	}
+	if (tb[N_CFG_HTMODE]) {
+		snprintf(ln->node.radio_htmode, sizeof(ln->node.radio_htmode), "%s",
+			 blobmsg_get_string(tb[N_CFG_HTMODE]));
+		valid = true;
+	}
+	ln->node.radio_caps_valid = valid;
+
+	/* "auto" AP class values need the live radio mode, so re-resolve the
+	 * class as soon as netifd tells us what the radio is actually running. */
+	usteer_policy_node_class_update(&ln->node);
+}
 
 static void
 netifd_parse_interface_config(struct usteer_local_node *ln, struct blob_attr *msg)
@@ -40,7 +79,7 @@ netifd_parse_interface_config(struct usteer_local_node *ln, struct blob_attr *ms
 	ln->netifd.status_complete = true;
 }
 
-static void
+static bool
 netifd_parse_interface(struct usteer_local_node *ln, struct blob_attr *msg)
 {
 	enum {
@@ -55,37 +94,49 @@ netifd_parse_interface(struct usteer_local_node *ln, struct blob_attr *msg)
 	struct blob_attr *tb[__N_IF_MAX];
 
 	if (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE)
-		return;
+		return false;
 
 	blobmsg_parse(policy, __N_IF_MAX, tb, blobmsg_data(msg), blobmsg_data_len(msg));
 	if (!tb[N_IF_CONFIG] || !tb[N_IF_NAME])
-		return;
+		return false;
 
 	if (strcmp(blobmsg_get_string(tb[N_IF_NAME]), ln->iface) != 0)
-		return;
+		return false;
 
 	netifd_parse_interface_config(ln, tb[N_IF_CONFIG]);
+	return true;
 }
 
 static void
 netifd_parse_radio(struct usteer_local_node *ln, struct blob_attr *msg)
 {
-	static const struct blobmsg_policy policy = {
-		.name = "interfaces",
-		.type = BLOBMSG_TYPE_ARRAY,
+	enum {
+		N_RADIO_CONFIG,
+		N_RADIO_INTERFACES,
+		__N_RADIO_MAX
 	};
-	struct blob_attr *cur, *iface;
+	static const struct blobmsg_policy policy[__N_RADIO_MAX] = {
+		[N_RADIO_CONFIG] = { .name = "config", .type = BLOBMSG_TYPE_TABLE },
+		[N_RADIO_INTERFACES] = { .name = "interfaces", .type = BLOBMSG_TYPE_ARRAY },
+	};
+	struct blob_attr *tb[__N_RADIO_MAX];
+	struct blob_attr *cur;
+	bool match = false;
 	int rem;
 
 	if (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE)
 		return;
 
-	blobmsg_parse(&policy, 1, &iface, blobmsg_data(msg), blobmsg_data_len(msg));
-	if (!iface)
+	blobmsg_parse(policy, __N_RADIO_MAX, tb, blobmsg_data(msg), blobmsg_data_len(msg));
+	if (!tb[N_RADIO_INTERFACES])
 		return;
 
-	blobmsg_for_each_attr(cur, iface, rem)
-		netifd_parse_interface(ln, cur);
+	blobmsg_for_each_attr(cur, tb[N_RADIO_INTERFACES], rem)
+		if (netifd_parse_interface(ln, cur))
+			match = true;
+
+	if (match && tb[N_RADIO_CONFIG])
+		netifd_parse_radio_config(ln, tb[N_RADIO_CONFIG]);
 }
 
 static void
