@@ -54,20 +54,26 @@ apply, so unsupported or legacy keys are never silently accepted.
 
 ### AP classes and roles
 
-AP classes are named in `ap_classes`, assigned to radios in
-`ap_class_radios`, and can override per-radio discovery:
+AP classes are named in the `ap_classes` configuration option, assigned to
+radios in `ap_class_radios`, and map to UCI `config ap_class` and
+`config ap_class_radio` sections. They can override per-radio discovery:
 
 - `role`: `normal`, `directional`, `edge`, `last_resort` (or `auto`).
-  `edge` and `last_resort` are protected: they are never kicked or
-  force-disconnected and are excluded from capacity pull-back. `edge` remains a
-  valid steering destination. `last_resort` is fallback-only and requires no
-  better normal candidate, its signal margin and the release-hold expiry.
+  Roles are presets for the orthogonal `protected` and `fallback_only` flags;
+  both flags are stored explicitly in the class and sent to peers. Explicit
+  flag values override the role preset. Protected classes are never kicked,
+  force-disconnected, or pulled back for capacity/load. `edge` remains a valid
+  steering destination. `fallback_only` classes are entered only when no
+  better normal candidate exists, its signal margin and release-hold apply.
 - `tier`: `0` disables the tier guard; higher tiers are preferred. Moving to a
   lower tier is allowed only when it wins by the normal signal margin, never
   for capacity/load alone.
 - `capacity_weight`: relative capacity share used for load eligibility and
   capacity pull-back.
 - `signal_offset`: class-level signal bias in dB.
+- `protected` / `fallback_only`: explicit booleans (defaults derived from role
+  when omitted: `edge`/`last_resort` => protected; `last_resort` =>
+  fallback_only).
 
 Automatic radio setup never silently applies `edge`, `directional` or
 `last_resort`; those appear as `role_hint`/`role_hint_reason` suggestions in
@@ -76,7 +82,7 @@ node views for operator confirmation.
 ### Per-MAC overrides
 
 ```text
-config mac_overrides 'printer'
+config mac_override 'printer'
 	option mac 'aa:bb:cc:dd:ee:ff'
 	option mode 'sticky'                  # auto|never|sticky
 	option preferred_method 'any'         # any|bss_tm|probe_auth_assoc

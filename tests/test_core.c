@@ -388,6 +388,33 @@ static int test_config_schema_and_parsing(void)
 	CHECK(usteer_cfg_validate_i32(def, 60));
 	CHECK(!usteer_cfg_validate_i32(def, -1));
 
+	/* AP class flag presets and explicit overrides */
+	{
+		struct usteer_ap_class_cfg c;
+		bool prot, fallback;
+
+		memset(&c, 0, sizeof(c));
+		c.role_auto = true;
+		usteer_ap_class_effective_flags(&c, &prot, &fallback);
+		CHECK(!prot && !fallback);
+		c.role_auto = false;
+		c.role_set = true;
+		c.role = USTEER_CLASS_EDGE;
+		usteer_ap_class_effective_flags(&c, &prot, &fallback);
+		CHECK(prot && !fallback);
+		c.role = USTEER_CLASS_LAST_RESORT;
+		usteer_ap_class_effective_flags(&c, &prot, &fallback);
+		CHECK(prot && fallback);
+		c.protected_set = true;
+		c.protected_role = false;
+		usteer_ap_class_effective_flags(&c, &prot, &fallback);
+		CHECK(!prot && fallback);
+		c.fallback_only_set = true;
+		c.fallback_only = false;
+		usteer_ap_class_effective_flags(&c, &prot, &fallback);
+		CHECK(!prot && !fallback);
+	}
+
 	/* robust MAC parsing */
 	CHECK(usteer_mac_parse("AA:bb:Cc:01:02:ff", mac));
 	CHECK(mac[0] == 0xaa && mac[1] == 0xbb && mac[5] == 0xff);

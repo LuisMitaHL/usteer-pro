@@ -89,6 +89,8 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 		[APMSG_NODE_RADIO_GENERATION] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_RADIO_WIDTH] = { .type = BLOB_ATTR_INT32 },
 		[APMSG_NODE_RADIO_STREAMS] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_PROTECTED] = { .type = BLOB_ATTR_INT32 },
+		[APMSG_NODE_FALLBACK_ONLY] = { .type = BLOB_ATTR_INT32 },
 	};
 	struct blob_attr *tb[__APMSG_NODE_MAX];
 	struct blob_attr *cur;
@@ -141,6 +143,10 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	msg->radio_streams = get_int32(tb[APMSG_NODE_RADIO_STREAMS]);
 	msg->has_radio_caps = tb[APMSG_NODE_RADIO_GENERATION] ||
 		tb[APMSG_NODE_RADIO_HWMODE] || tb[APMSG_NODE_RADIO_HTMODE];
+	msg->protected_role = get_int32(tb[APMSG_NODE_PROTECTED]) != 0;
+	msg->fallback_only = get_int32(tb[APMSG_NODE_FALLBACK_ONLY]) != 0;
+	msg->has_protected = tb[APMSG_NODE_PROTECTED] != NULL;
+	msg->has_fallback_only = tb[APMSG_NODE_FALLBACK_ONLY] != NULL;
 
 	msg->channel = get_int32(tb[APMSG_NODE_CHANNEL]);
 	msg->op_class = get_int32(tb[APMSG_NODE_OP_CLASS]);

@@ -132,7 +132,7 @@ usteer_policy_last_resort(struct usteer_node *node)
 {
 	if (!node)
 		return false;
-	return node->role == AP_CLASS_LAST_RESORT || node->fallback_only;
+	return node->fallback_only;
 }
 
 bool
@@ -144,10 +144,7 @@ usteer_policy_class_gated(struct sta_info *si)
 	 */
 	if (!si || !si->node)
 		return true;
-	if (si->node->protected_role || si->node->role == AP_CLASS_EDGE ||
-	    si->node->role == AP_CLASS_LAST_RESORT)
-		return true;
-	return false;
+	return si->node->protected_role;
 }
 
 int
@@ -309,11 +306,7 @@ candidate_reasons(struct sta_info *si_cur, struct sta_info *si_new,
 	struct usteer_node *node_cur = si_cur->node;
 	struct usteer_node *node_new = si_new->node;
 	struct policy_candidate_input in;
-	struct policy_role_flags cur_flags, new_flags;
 	unsigned int reasons = 0, out = 0;
-
-	cur_flags = policy_role_flags(node_cur->role);
-	new_flags = policy_role_flags(node_new->role);
 
 	if (result)
 		*result = POLICY_CANDIDATE_OK;
@@ -344,10 +337,10 @@ candidate_reasons(struct sta_info *si_cur, struct sta_info *si_new,
 	memset(&in, 0, sizeof(in));
 	in.cur_tier = node_cur->ap_tier;
 	in.new_tier = node_new->ap_tier;
-	in.cur_protected = node_cur->protected_role || cur_flags.protected_role;
-	in.cur_fallback_only = node_cur->fallback_only || cur_flags.fallback_only;
-	in.new_protected = node_new->protected_role || new_flags.protected_role;
-	in.new_fallback_only = node_new->fallback_only || new_flags.fallback_only;
+	in.cur_protected = node_cur->protected_role;
+	in.cur_fallback_only = node_cur->fallback_only;
+	in.new_protected = node_new->protected_role;
+	in.new_fallback_only = node_new->fallback_only;
 	in.cur_signal = si_cur->signal;
 	in.new_signal = si_new->signal;
 	in.cur_offset = class_signal_offset(node_cur);
@@ -743,10 +736,7 @@ fill_action_ctx(struct policy_action_ctx *ctx, struct sta_info *si,
 		    current_time - si->kick_time < cooldown)
 			ctx->cooldown_expired = false;
 	}
-	ctx->current_protected = si && si->node &&
-		(si->node->protected_role ||
-		 si->node->role == AP_CLASS_EDGE ||
-		 si->node->role == AP_CLASS_LAST_RESORT);
+	ctx->current_protected = si && si->node && si->node->protected_role;
 
 	/* A station that keeps rejecting BSS-TM transitions should not be
 	 * spammed forever; after repeated failures the gentler action is
@@ -852,7 +842,6 @@ policy_target_guard(struct sta_info *si, struct usteer_node *target,
 {
 	struct usteer_node *cur;
 	struct sta_info *si_target;
-	struct policy_role_flags cur_flags, new_flags;
 	int cur_eff, new_eff, required;
 	bool has_measurement = false;
 	bool has_normal = false;
@@ -863,22 +852,18 @@ policy_target_guard(struct sta_info *si, struct usteer_node *target,
 		return false;
 	}
 	cur = si->node;
-	cur_flags = policy_role_flags(cur->role);
-	new_flags = policy_role_flags(target->role);
 	if (usteer_policy_last_resort(target) &&
 	    reason != POLICY_STEER_SIGNAL_DEGRADED) {
 		snprintf(why, why_len, "fallback_only_destination");
 		return false;
 	}
 	if (reason == POLICY_STEER_CAPACITY_LOAD &&
-	    (cur->protected_role || cur->fallback_only ||
-	     cur_flags.protected_role || cur_flags.fallback_only)) {
+	    (cur->protected_role || cur->fallback_only)) {
 		snprintf(why, why_len, "protected_source_role");
 		return false;
 	}
 	if (reason == POLICY_STEER_BAND_PREFERENCE &&
-	    (cur->protected_role || cur->fallback_only ||
-	     cur_flags.protected_role || cur_flags.fallback_only)) {
+	    (cur->protected_role || cur->fallback_only)) {
 		snprintf(why, why_len, "protected_source_role");
 		return false;
 	}
@@ -983,7 +968,6 @@ policy_target_guard(struct sta_info *si, struct usteer_node *target,
 		snprintf(why, why_len, "destination_full");
 		return false;
 	}
-	(void)new_flags;
 	return true;
 }
 
@@ -1373,8 +1357,7 @@ usteer_local_node_pull_back_sweep(struct usteer_local_node *ln,
 	(void)ev;
 	/* The node itself may be protected: never pull clients off edge or
 	 * last-resort roles even if they carry a weight. */
-	if (ln->node.protected_role || ln->node.role == AP_CLASS_EDGE ||
-	    ln->node.role == AP_CLASS_LAST_RESORT)
+	if (ln->node.protected_role)
 		return;
 
 	usteer_update_time();

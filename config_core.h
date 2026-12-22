@@ -60,6 +60,10 @@ struct usteer_ap_class_cfg {
 	bool role_set;
 	int signal_offset;
 	bool signal_offset_set;
+	bool protected_role;
+	bool protected_set;
+	bool fallback_only;
+	bool fallback_only_set;
 };
 
 struct usteer_ap_class_radio_cfg {
@@ -245,6 +249,8 @@ bool usteer_aggr_entry_parse(const char *str, uint8_t mac[6], int *level);
 
 const char *usteer_ap_class_role_name(enum usteer_ap_class role);
 bool usteer_ap_class_role_parse(const char *name, enum usteer_ap_class *role);
+void usteer_ap_class_effective_flags(const struct usteer_ap_class_cfg *c,
+				     bool *protected_role, bool *fallback_only);
 const char *usteer_override_mode_name(enum usteer_override_mode mode);
 bool usteer_override_mode_parse(const char *name, enum usteer_override_mode *mode);
 const char *usteer_pref_method_name(enum usteer_pref_method method);

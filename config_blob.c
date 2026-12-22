@@ -285,6 +285,14 @@ add_option_value(struct blob_buf *buf, const struct usteer_cfg_option_def *def)
 				blobmsg_add_string(buf, "role",
 						   usteer_ap_class_role_name(c->role));
 			blobmsg_add_u32(buf, "signal_offset", (uint32_t)c->signal_offset);
+			{
+				bool protected_role, fallback_only;
+
+				usteer_ap_class_effective_flags(c, &protected_role,
+							       &fallback_only);
+				blobmsg_add_u8(buf, "protected", protected_role);
+				blobmsg_add_u8(buf, "fallback_only", fallback_only);
+			}
 			blobmsg_close_table(buf, t);
 		}
 		blobmsg_close_array(buf, a);
@@ -530,6 +538,35 @@ parse_ap_classes(struct blob_attr *attr, struct usteer_config *cfg)
 				}
 				c.signal_offset = (int)v;
 				c.signal_offset_set = true;
+			} else if (!strcmp(fname, "protected") ||
+				   !strcmp(fname, "fallback_only")) {
+				bool val;
+				const char *s;
+
+				if (blobmsg_type(field) == BLOBMSG_TYPE_STRING) {
+					s = blobmsg_get_string(field);
+					if (!strcmp(s, "1") || !strcmp(s, "true"))
+						val = true;
+					else if (!strcmp(s, "0") || !strcmp(s, "false"))
+						val = false;
+					else {
+						set_config_error("ap_classes.%s must be a boolean",
+								 fname);
+						return false;
+					}
+				} else if (blobmsg_to_bool(field, &val)) {
+					/* parsed above */
+				} else {
+					set_config_error("ap_classes.%s must be a boolean", fname);
+					return false;
+				}
+				if (!strcmp(fname, "protected")) {
+					c.protected_role = val;
+					c.protected_set = true;
+				} else {
+					c.fallback_only = val;
+					c.fallback_only_set = true;
+				}
 			} else {
 				set_config_error("unknown ap_classes field '%s'", fname);
 				return false;

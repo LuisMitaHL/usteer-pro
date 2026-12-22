@@ -458,6 +458,24 @@ bool usteer_ap_class_role_parse(const char *name, enum usteer_ap_class *role)
 	return true;
 }
 
+void usteer_ap_class_effective_flags(const struct usteer_ap_class_cfg *c,
+				     bool *protected_role, bool *fallback_only)
+{
+	bool have_role = c && c->role_set && !c->role_auto;
+	bool prot = have_role &&
+		(c->role == USTEER_CLASS_EDGE || c->role == USTEER_CLASS_LAST_RESORT);
+	bool fb = have_role && c->role == USTEER_CLASS_LAST_RESORT;
+
+	if (c && c->protected_set)
+		prot = c->protected_role;
+	if (c && c->fallback_only_set)
+		fb = c->fallback_only;
+	if (protected_role)
+		*protected_role = prot;
+	if (fallback_only)
+		*fallback_only = fb;
+}
+
 const char *usteer_override_mode_name(enum usteer_override_mode mode)
 {
 	switch (mode) {

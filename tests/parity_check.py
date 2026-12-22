@@ -83,11 +83,17 @@ def main():
             check(re.search(rf"(?m)^\s*#?\s*list\s+{re.escape(name)}(?:\s|$)", cfg),
                   f"config does not document list option {name}")
 
-    for section in ("ap_classes", "ap_class_radios", "mac_overrides"):
+    for section in ("ap_class", "ap_class_radio", "mac_override"):
         check(re.search(rf"(?m)^\s*#?[;\s]*config\s+{section}(?:\s|$)", cfg),
               f"config does not document section {section}")
-    check("config ap_class_radio " not in cfg.replace("#; ", ""),
-          "config uses legacy singular ap_class_radio section")
+    for section in ("ap_classes", "ap_class_radios", "mac_overrides"):
+        check(not re.search(rf"(?m)^\s*#?[;\s]*config\s+{section}(?:\s|$)",
+                            cfg.replace("#; ", "")),
+              f"config uses legacy plural {section} section")
+    for field in ("protected", "fallback_only"):
+        check(re.search(rf"(?m)^\s*#?[;\s]*option\s+{field}\b", cfg),
+              f"config does not document ap_class field {field}")
+        check(re.search(rf"\b{field}\b", init), f"init omits ap_class field {field}")
     check("usteer-ng" not in cfg and "ubus" not in cfg or "ubus call usteer-pro" in cfg,
           "config references legacy namespace")
 
@@ -132,8 +138,13 @@ def main():
             check('_serialize_interfaces "$section"' in init,
                   "init omits interfaces serialization")
         else:
-            check(re.search(rf"config_foreach\s+\w+\s+{re.escape(name)}\b", init),
-                  f"init omits section array {name}")
+            uci_type = {
+                "ap_classes": "ap_class",
+                "ap_class_radios": "ap_class_radio",
+                "mac_overrides": "mac_override",
+            }.get(name, name)
+            check(re.search(rf"config_foreach\s+\w+\s+{re.escape(uci_type)}\b", init),
+                  f"init omits section array {name} ({uci_type})")
     for name in ("ssid_list", "event_log_types", "aggressiveness_mac_list"):
         check(name in by_name, f"schema changed: expected option {name}")
 

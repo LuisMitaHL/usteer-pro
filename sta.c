@@ -170,7 +170,7 @@ usteer_sta_get(const uint8_t *addr, bool create)
 void usteer_sta_disconnected(struct sta_info *si)
 {
 	if (si->connected == STA_CONNECTED && si->node &&
-	    (si->node->fallback_only || si->node->role == AP_CLASS_LAST_RESORT))
+	    si->node->fallback_only)
 		si->last_resort_left = current_time;
 	si->connected = STA_NOT_CONNECTED;
 	si->signal = NO_SIGNAL;

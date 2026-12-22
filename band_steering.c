@@ -61,8 +61,7 @@ usteer_band_steering_is_target(struct usteer_local_node *ln,
 		return false;
 	if (node->freq < 4000)
 		return false;
-	if (usteer_policy_last_resort(node) ||
-	    node->role == AP_CLASS_LAST_RESORT)
+	if (usteer_policy_last_resort(node))
 		return false;
 	if (!usteer_policy_node_below_max_assoc(node))
 		return false;

@@ -163,7 +163,7 @@ interface_add_station(struct usteer_remote_node *node, struct blob_attr *data)
 
 	connect_change = si->connected != msg.connected;
 	if (connect_change && si->connected == STA_CONNECTED &&
-	    !msg.connected && node->node.role == AP_CLASS_LAST_RESORT)
+	    !msg.connected && node->node.fallback_only)
 		si->last_resort_left = current_time;
 	si->connected = msg.connected;
 	si->signal = usteer_signal_valid(msg.signal) ? msg.signal : NO_SIGNAL;
@@ -333,9 +333,11 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 		node->node.role = AP_CLASS_DEFAULT;
 		node->node.role_auto = true;
 	}
-	node->node.protected_role = (node->node.role == AP_CLASS_EDGE ||
-				     node->node.role == AP_CLASS_LAST_RESORT);
-	node->node.fallback_only = (node->node.role == AP_CLASS_LAST_RESORT);
+	node->node.protected_role = msg.has_protected ? msg.protected_role :
+		(node->node.role == AP_CLASS_EDGE ||
+		 node->node.role == AP_CLASS_LAST_RESORT);
+	node->node.fallback_only = msg.has_fallback_only ? msg.fallback_only :
+		(node->node.role == AP_CLASS_LAST_RESORT);
 	if (msg.has_radio_caps && msg.radio_generation > 0) {
 		snprintf(node->node.radio_hwmode, sizeof(node->node.radio_hwmode), "%s",
 			 msg.radio_hwmode ? msg.radio_hwmode : "");
@@ -689,6 +691,8 @@ static void usteer_send_node(struct usteer_node *node, struct sta_info *sta)
 	blob_put_int32(&buf, APMSG_NODE_SIGNAL_OFFSET, node->signal_offset);
 	blob_put_string(&buf, APMSG_NODE_ROLE,
 			usteer_ap_class_role_name(node->role));
+	blob_put_int32(&buf, APMSG_NODE_PROTECTED, node->protected_role);
+	blob_put_int32(&buf, APMSG_NODE_FALLBACK_ONLY, node->fallback_only);
 	blob_put_int32(&buf, APMSG_NODE_USE_PCT, node->use_pct);
 	if (node->radio[0])
 		blob_put_string(&buf, APMSG_NODE_RADIO, node->radio);

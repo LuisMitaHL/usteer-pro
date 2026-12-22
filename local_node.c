@@ -551,7 +551,7 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		if (si->connected != STA_DISCONNECTED)
 			continue;
 
-		if (node->role == AP_CLASS_LAST_RESORT)
+		if (node->fallback_only)
 			si->last_resort_left = current_time;
 
 		usteer_sta_disconnected(si);
@@ -1266,9 +1266,16 @@ usteer_policy_node_class_apply_one(struct usteer_node *n,
 	n->capacity_weight = capacity_weight;
 	n->signal_offset = signal_offset;
 	n->signal_offset_configured = cdef && cdef->signal_offset_set;
+	bool effective_protected = false;
+	bool effective_fallback_only = false;
+
+	if (cdef)
+		usteer_ap_class_effective_flags(cdef, &effective_protected,
+					       &effective_fallback_only);
+
 	n->role = role;
-	n->protected_role = (role == AP_CLASS_EDGE || role == AP_CLASS_LAST_RESORT);
-	n->fallback_only = (role == AP_CLASS_LAST_RESORT);
+	n->protected_role = effective_protected;
+	n->fallback_only = effective_fallback_only;
 	n->role_hint[0] = '\0';
 	n->role_hint_reason[0] = '\0';
 

@@ -82,14 +82,30 @@ _add_ap_class() {
 	[ -n "$name" ] || return
 	json_add_object ""
 	json_add_string name "$name"
-	for field in tier capacity_weight signal_offset role; do
+	for field in tier capacity_weight signal_offset role protected fallback_only; do
 		config_get val "$section" "$field"
 		[ -n "$val" ] || continue
-		if [ "$field" = role ]; then
-			json_add_string role "$val"
-		else
-			_add_typed_value "$field" "$val"
-		fi
+		case "$field" in
+			role)
+				json_add_string role "$val"
+				;;
+			protected|fallback_only)
+				case "$val" in
+					1|true|TRUE|yes|YES|on|ON|enabled)
+						json_add_boolean "$field" 1
+						;;
+					0|false|FALSE|no|NO|off|OFF|disabled)
+						json_add_boolean "$field" 0
+						;;
+					*)
+						json_add_boolean "$field" 1
+						;;
+				esac
+				;;
+			*)
+				_add_typed_value "$field" "$val"
+				;;
+		esac
 	done
 	json_close_object
 }
@@ -200,15 +216,15 @@ _serialize_settings() {
 	_serialize_interfaces "$section"
 
 	json_add_array ap_classes
-	config_foreach _add_ap_class ap_classes
+	config_foreach _add_ap_class ap_class
 	json_close_array
 
 	json_add_array ap_class_radios
-	config_foreach _add_ap_class_radio ap_class_radios
+	config_foreach _add_ap_class_radio ap_class_radio
 	json_close_array
 
 	json_add_array mac_overrides
-	config_foreach _add_mac_override mac_overrides
+	config_foreach _add_mac_override mac_override
 	json_close_array
 }
 

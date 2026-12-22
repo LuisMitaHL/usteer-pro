@@ -49,14 +49,15 @@ config settings 'main'
 	# List option 'aggressiveness_mac_list' has default [] (empty). Add one 'list aggressiveness_mac_list ...' line per entry.
 	#list aggressiveness_mac_list ''
 
-	# Named AP classes: {name,tier,capacity_weight,role,signal_offset}.
-	# Canonical object-array option; configure as `config ap_classes '<name>'`
-	# sections shown at the end of this file (schema default []).
-	# Explicit radio-to-class assignments: {radio,ap_class}; configure as
-	# `config ap_class_radios` sections shown at the end of this file.
-	# Per-MAC steering overrides:
-	# {mac,mode,preferred_method,forbidden_method,aggressiveness}; configure as
-	# `config mac_overrides '<name>'` sections shown at the end of this file.
+	# Named AP classes: JSON option `ap_classes` with objects
+	# {name,tier,capacity_weight,role,signal_offset,protected,fallback_only}.
+	# In UCI configure as `config ap_class '<name>'` sections shown at the
+	# end of this file (schema default []).
+	# Explicit radio-to-class assignments: JSON option `ap_class_radios`
+	# with {radio,ap_class}; configure as `config ap_class_radio` sections.
+	# Per-MAC steering overrides: JSON option `mac_overrides` with
+	# {mac,mode,preferred_method,forbidden_method,aggressiveness}; configure
+	# as `config mac_override '<name>'` sections shown at the end of this file.
 
 	# Deny probe requests from clients when a clearly better candidate exists.
 	option 'probe_steering' '0'
@@ -247,27 +248,31 @@ config settings 'main'
 	option 'pull_back_interval' '30000'
 
 # --- AP classes (named, explicitly assigned to radios) ---
-#; config ap_classes 'wifi6-omni'
+#; config ap_class 'wifi6-omni'
 #; 	option name 'wifi6-omni'
 #; 	option role 'normal'       # normal|directional|edge|last_resort|auto
 #; 	option tier 'auto'         # 0 = no guard, 1..10 higher preferred, or auto
 #; 	option capacity_weight 'auto' # relative radio capacity share, or 1..10000
 #; 	option signal_offset '0'   # -30..30 dB class signal bias
+#; 	option protected '0'       # 1 keeps this class protected from kicks
+#; 	option fallback_only '0'   # 1 makes this class last-resort fallback only
 #;
-#; config ap_classes 'wifi4-dir24-last'
+#; config ap_class 'wifi4-dir24-last'
 #; 	option name 'wifi4-dir24-last'
 #; 	option role 'last_resort'
 #; 	option tier '0'
 #; 	option capacity_weight '4'
 #; 	option signal_offset '8'
+#; 	option protected '1'
+#; 	option fallback_only '1'
 #
 # Assign a named class to a whole radio (radio name comes from local_info, e.g. phy0).
-#; config ap_class_radios 'radio0'
+#; config ap_class_radio 'radio0'
 #; 	option radio 'phy0'
 #; 	option ap_class 'wifi6-omni'
 #
 # Per-MAC overrides.
-#; config mac_overrides 'printer'
+#; config mac_override 'printer'
 #; 	option mac 'aa:bb:cc:dd:ee:ff'
 #; 	option mode 'sticky'                  # auto|never|sticky
 #; 	option preferred_method 'any'         # any|bss_tm|probe_auth_assoc

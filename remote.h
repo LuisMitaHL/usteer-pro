@@ -65,6 +65,8 @@ enum {
 	APMSG_NODE_RADIO_GENERATION,
 	APMSG_NODE_RADIO_WIDTH,
 	APMSG_NODE_RADIO_STREAMS,
+	APMSG_NODE_PROTECTED,
+	APMSG_NODE_FALLBACK_ONLY,
 	__APMSG_NODE_MAX
 };
 
@@ -101,6 +103,10 @@ struct apmsg_node {
 	bool has_signal_offset;
 	bool has_radio_n_assoc;
 	bool has_radio_load;
+	bool protected_role;
+	bool fallback_only;
+	bool has_protected;
+	bool has_fallback_only;
 };
 
 enum {
