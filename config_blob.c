@@ -800,7 +800,7 @@ parse_scalar(struct blob_attr *attr, const struct usteer_cfg_option_def *def,
 }
 
 static bool
-check_duplicate_fields(struct blob_attr *attr)
+check_duplicate_fields(struct blob_attr *attr, bool root)
 {
 	struct blob_attr *a, *b;
 	const char *an, *bn;
@@ -808,9 +808,12 @@ check_duplicate_fields(struct blob_attr *attr)
 
 	if (!attr)
 		return true;
-	switch (blobmsg_type(attr)) {
+	/*
+	 * The ubus method payload is wrapped in UBUS_ATTR_DATA, so the top-level
+	 * attribute type is not BLOBMSG_TYPE_TABLE; treat it as a table explicitly.
+	 */
+	switch (root ? BLOBMSG_TYPE_TABLE : blobmsg_type(attr)) {
 	case BLOBMSG_TYPE_TABLE:
-	case BLOBMSG_TYPE_UNSPEC:
 		blobmsg_for_each_attr(a, attr, rem_a) {
 			bool after_a = false;
 			an = blobmsg_name(a);
@@ -829,13 +832,13 @@ check_duplicate_fields(struct blob_attr *attr)
 					return false;
 				}
 			}
-			if (!check_duplicate_fields(a))
+			if (!check_duplicate_fields(a, false))
 				return false;
 		}
 		break;
 	case BLOBMSG_TYPE_ARRAY:
 		blobmsg_for_each_attr(a, attr, rem_a)
-			if (!check_duplicate_fields(a))
+			if (!check_duplicate_fields(a, false))
 				return false;
 		break;
 	default:
@@ -855,15 +858,14 @@ usteer_config_apply(struct blob_attr *msg)
 	config_error[0] = 0;
 	config_schema_mismatch = false;
 	/*
-	 * ubus invocations arrive as a root blob with an empty/UNSPEC type whose
-	 * children are the JSON object fields; ubusd does not wrap it in a TABLE.
+	 * ubus handlers receive the UBUS_ATTR_DATA wrapper as msg; its type bits
+	 * are not BLOBMSG_TYPE_TABLE even though its children are JSON fields.
 	 */
-	if (!msg || (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE &&
-		     blobmsg_type(msg) != BLOBMSG_TYPE_UNSPEC)) {
+	if (!msg) {
 		set_config_error("configuration must be an object");
 		return -1;
 	}
-	if (!check_duplicate_fields(msg))
+	if (!check_duplicate_fields(msg, true))
 		return -1;
 
 	usteer_config_defaults(&next);

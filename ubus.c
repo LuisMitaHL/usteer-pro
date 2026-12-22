@@ -622,8 +622,7 @@ parse_client_mac_arg(struct blob_attr *msg, uint8_t mac[6])
 	bool have = false;
 	int rem;
 
-	if (!msg || (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE &&
-		     blobmsg_type(msg) != BLOBMSG_TYPE_UNSPEC))
+	if (!msg)
 		return false;
 	blobmsg_for_each_attr(cur, msg, rem) {
 		const char *name = blobmsg_name(cur);
@@ -789,9 +788,6 @@ parse_events_filter(struct blob_attr *msg, struct events_filter *f)
 	f->limit = USTEER_EVENT_RING_SIZE;
 	if (!msg)
 		return true;
-	if (blobmsg_type(msg) != BLOBMSG_TYPE_TABLE &&
-	    blobmsg_type(msg) != BLOBMSG_TYPE_UNSPEC)
-		return false;
 
 	blobmsg_for_each_attr(cur, msg, rem) {
 		const char *name = blobmsg_name(cur);
