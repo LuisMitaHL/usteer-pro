@@ -809,6 +809,8 @@ check_duplicate_fields(struct blob_attr *attr, bool root)
 				set_config_error("configuration has unnamed field");
 				return false;
 			}
+			if (root && !strcmp(an, "ubus_rpc_session"))
+				continue;
 			blobmsg_for_each_attr(b, attr, rem_b) {
 				bn = blobmsg_name(b);
 				if (b == a) {
@@ -865,6 +867,8 @@ usteer_config_apply(struct blob_attr *msg)
 			set_config_error("configuration has unnamed field");
 			return -1;
 		}
+		if (!strcmp(name, "ubus_rpc_session"))
+			continue;
 		if (!strcmp(name, "schema_version")) {
 			int64_t v;
 			if (!blobmsg_to_i64(cur, &v) || v != USTEER_SCHEMA_VERSION) {

@@ -616,6 +616,8 @@ parse_client_mac_arg(struct blob_attr *msg, uint8_t mac[6])
 		const char *name = blobmsg_name(cur);
 		if (!name)
 			return false;
+		if (!strcmp(name, "ubus_rpc_session"))
+			continue;
 		if (strcmp(name, "address") && strcmp(name, "mac"))
 			return false;
 		if (have)
@@ -781,6 +783,8 @@ parse_events_filter(struct blob_attr *msg, struct events_filter *f)
 		const char *name = blobmsg_name(cur);
 		if (!name)
 			return false;
+		if (!strcmp(name, "ubus_rpc_session"))
+			continue;
 		if (!strcmp(name, "client") || !strcmp(name, "mac")) {
 			uint8_t mac[6];
 			char normalized[18];
