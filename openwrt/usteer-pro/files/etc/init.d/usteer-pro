@@ -145,7 +145,7 @@ _serialize_settings() {
 
 	# Boolean canonical options
 	_uci_bool "$section" syslog 1
-	_uci_bool "$section" ipv6 0
+	_uci_bool "$section" ipv6 1
 	_uci_bool "$section" local_mode 0
 	_uci_bool "$section" monitor_only 0
 	_uci_bool "$section" probe_steering 0

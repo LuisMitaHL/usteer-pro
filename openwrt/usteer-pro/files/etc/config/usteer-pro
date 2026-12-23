@@ -18,8 +18,9 @@ config settings 'main'
 	# unit=level, min=0, max=5
 	option 'debug_level' '0'
 
-	# Enable IPv6 for local/remote node communication.
-	option 'ipv6' '0'
+	# Use IPv6 multicast for local/remote node communication (recommended).
+	# IPv4 fallback uses broadcast, which wakes every host on the network.
+	option 'ipv6' '1'
 
 	# Disable remote-node coordination and operate as a standalone AP.
 	option 'local_mode' '0'
