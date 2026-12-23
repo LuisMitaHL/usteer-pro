@@ -25,6 +25,7 @@
 #include <net/if.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <libubox/vlist.h>
@@ -466,6 +467,9 @@ interface_recv_v4(struct uloop_fd *u, unsigned int events)
 		struct in_pktinfo *pkti = NULL;
 		struct interface *iface;
 
+		msg.msg_namelen = sizeof(sin);
+		msg.msg_controllen = sizeof(cmsg_buf);
+		msg.msg_flags = 0;
 		len = recvmsg(u->fd, &msg, 0);
 		if (len < 0) {
 			switch (errno) {
@@ -474,8 +478,10 @@ interface_recv_v4(struct uloop_fd *u, unsigned int events)
 			case EINTR:
 				continue;
 			default:
+				MSG(INFO, "recvmsg(v4) failed: %s\n", strerror(errno));
 				perror("recvmsg");
 				uloop_fd_delete(u);
+				uloop_timeout_set(&reload_timer, 1000);
 				return;
 			}
 		}
@@ -533,6 +539,9 @@ static void interface_recv_v6(struct uloop_fd *u, unsigned int events){
 		struct in6_pktinfo *pkti = NULL;
 		struct interface *iface;
 
+		msg.msg_namelen = sizeof(sin);
+		msg.msg_controllen = sizeof(cmsg_buf);
+		msg.msg_flags = 0;
 		len = recvmsg(u->fd, &msg, 0);
 		if (len < 0) {
 			switch (errno) {
@@ -541,8 +550,10 @@ static void interface_recv_v6(struct uloop_fd *u, unsigned int events){
 			case EINTR:
 				continue;
 			default:
+				MSG(INFO, "recvmsg(v6) failed: %s\n", strerror(errno));
 				perror("recvmsg");
 				uloop_fd_delete(u);
+				uloop_timeout_set(&reload_timer, 1000);
 				return;
 			}
 		}
@@ -863,10 +874,12 @@ static int usteer_create_v6_socket() {
 }
 
 static void usteer_reload_timer(struct uloop_timeout *t) {
-	/* Remove uloop descriptor */
-	if (remote_fd.fd && remote_fd.registered) {
-		uloop_fd_delete(&remote_fd);
+	/* Remove uloop descriptor and replace the socket. */
+	if (remote_fd.fd > 0) {
+		if (remote_fd.registered)
+			uloop_fd_delete(&remote_fd);
 		close(remote_fd.fd);
+		remote_fd.fd = -1;
 	}
 
 	if (config.local_mode)
