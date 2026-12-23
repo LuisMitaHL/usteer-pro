@@ -203,6 +203,7 @@ int main(int argc, char **argv)
 	usteer_start_time = current_time;
 	uloop_init();
 	usteer_config_apply_side_effects();
+	usteer_interface_init();
 
 	ubus_ctx = ubus_connect(NULL);
 	if (!ubus_ctx) {
